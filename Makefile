@@ -24,8 +24,13 @@ endif
 # -------- User-facing knobs (override via CLI) --------
 OS ?= alpine
 DB ?= mysql
-ZBX_VERSION ?= 7.4
+ZBX_VERSION ?= 8.0
 GIT_BRANCH ?=
+# MCP server has its own release cycle, so it is pinned separately
+MCP_SERVER_VERSION ?=
+
+# Zabbix Bridge Adapter is built from a separate, non-public source tree.
+BRIDGE_ADAPTER_SOURCES ?= bridge_adapter_sources
 
 # Remote defaults (Official image registry)
 REMOTE_IMAGE_PREFIX ?= zabbix/
@@ -64,7 +69,7 @@ endif
 
 # Compose / bake / image commands
 COMPOSE ?= $(CONTAINER) compose
-BAKE ?= $(CONTAINER) buildx bake
+BAKE ?= $(CONTAINER) buildx bake --provenance=false
 IMAGE ?= $(CONTAINER) image
 ENV_FILE ?= .env
 
@@ -81,7 +86,7 @@ BAKE_RUNTIME_PGSQL_ALL       := runtime-pgsql-all
 BAKE_RUNTIME_PGSQL_MINIMAL   := runtime-pgsql-minimal
 
 # Export for sub-make / shells
-export OS DB MAJOR_VERSION ZBX_VERSION GIT_BRANCH OS_BASE_IMAGE PLATFORMS
+export OS DB MAJOR_VERSION ZBX_VERSION GIT_BRANCH MCP_SERVER_VERSION OS_BASE_IMAGE PLATFORMS
 export LOCAL_IMAGE_PREFIX LOCAL_ZBX_TAG REMOTE_IMAGE_PREFIX REMOTE_ZBX_TAG
 export COMPOSE_PROFILES CONTAINER
 
@@ -105,11 +110,18 @@ define bake_env
 OS="$(OS)" \
 ZBX_VERSION="$(ZBX_VERSION)" \
 GIT_BRANCH="$(GIT_BRANCH)" \
+MCP_SERVER_VERSION="$(MCP_SERVER_VERSION)" \
 OS_BASE_IMAGE="$(OS_BASE_IMAGE)" \
 ZBX_IMAGE_TAG="$(LOCAL_ZBX_TAG)" \
 PLATFORMS="$(PLATFORMS)" \
 ZBX_IMAGE_NAMESPACE="$(LOCAL_IMAGE_PREFIX)" \
 $(BAKE)
+endef
+
+define bridge_adapter_bake_env
+BRIDGE_ADAPTER_SOURCES="$(BRIDGE_ADAPTER_SOURCES)" \
+$(bake_env) \
+  --allow "fs.read=$(BRIDGE_ADAPTER_SOURCES)"
 endef
 
 # Choose runtime groups by DB
@@ -144,18 +156,19 @@ check-rhel-host:
 	fi
 
 # -------- Targets --------
+DIRECT_BAKE_TARGETS := base \
+	builders-common builders-mysql builders-pgsql builders-sqlite3 \
+	runtime-mysql-all runtime-mysql-minimal runtime-pgsql-all runtime-pgsql-minimal
+
 .PHONY: help print-vars \
-	base builders-common builders-mysql builders-pgsql builders-sqlite3 builders \
-	runtime-mysql-all runtime-mysql-minimal runtime-pgsql-all runtime-pgsql-minimal \
+	$(DIRECT_BAKE_TARGETS) builders \
 	runtime-all runtime-minimal runtime \
-	build build-all \
+	build build-all bridge-adapter \
 	up up-local down restart logs ps \
 	bake-target clean \
 	check-bake
 
-BAKE_MAKE_TARGETS := base builders-common builders-mysql builders-pgsql builders-sqlite3 builders \
-	runtime-mysql-all runtime-mysql-minimal runtime-pgsql-all runtime-pgsql-minimal \
-	runtime-all runtime-minimal bake-target
+BAKE_MAKE_TARGETS := $(DIRECT_BAKE_TARGETS) builders runtime-all runtime-minimal bake-target
 
 $(BAKE_MAKE_TARGETS): check-bake
 
@@ -169,6 +182,8 @@ help:
 	@echo "  make build                       # base + builders + runtime-minimal (mysql/pgsql only)"
 	@echo "  make build-all                   # base + builders + runtime-all (mysql/pgsql only)"
 	@echo "  make bake-target TARGET=server-mysql   # build a single bake target by name"
+	@echo "  make bridge-adapter                  # build distroless from bridge_adapter_sources"
+	@echo "  make bridge-adapter TARGET=rhel      # build RHEL from bridge_adapter_sources"
 	@echo ""
 	@echo "Compose:"
 	@echo "  make up                          # auto-detect Docker/Podman, then pull+up using REMOTE_* images"
@@ -182,6 +197,7 @@ help:
 	@echo "  make build DB=pgsql"
 	@echo "  make builders DB=sqlite3"
 	@echo "  make builders GIT_BRANCH=feature/custom-branch"
+	@echo "  make builders MCP_SERVER_VERSION=8.0.1"
 	@echo "  make build OS=ubuntu OS_BASE_IMAGE=ubuntu:resolute"
 	@echo "  make build PLATFORMS=linux/amd64,linux/arm64"
 	@echo "  make build LOCAL_IMAGE_PREFIX=ghcr.io/zabbix/"
@@ -200,9 +216,11 @@ print-vars:
 	@echo "MAJOR_VERSION=$(MAJOR_VERSION)"
 	@echo "ZBX_VERSION=$(ZBX_VERSION)"
 	@echo "GIT_BRANCH=$(GIT_BRANCH)"
+	@echo "MCP_SERVER_VERSION=$(MCP_SERVER_VERSION)"
 	@echo "LOCAL_ZBX_TAG=$(LOCAL_ZBX_TAG)"
 	@echo "LOCAL_IMAGE_PREFIX=$(LOCAL_IMAGE_PREFIX)"
 	@echo "PLATFORMS=$(PLATFORMS)"
+	@echo "BRIDGE_ADAPTER_SOURCES=$(BRIDGE_ADAPTER_SOURCES)"
 	@echo "ENV_FILE=$(ENV_FILE)"
 	@echo "COMPOSE_FILE=$(COMPOSE_FILE)"
 	@echo "BAKE_BUILDERS_GROUP=$(BAKE_BUILDERS_GROUP)"
@@ -220,45 +238,23 @@ check-bake:
 	esac
 
 # ---- Bake groups ----
-base: check-rhel-host
-	@echo "==> Bake group: $(BAKE_BASE_GROUP) (OS=$(OS))"
-	@$(bake_env) $(BAKE_BASE_GROUP)
+base: DIRECT_BAKE_GROUP = $(BAKE_BASE_GROUP)
+builders-common: DIRECT_BAKE_GROUP = $(BAKE_BUILDERS_COMMON_GROUP)
+builders-mysql: DIRECT_BAKE_GROUP = $(BAKE_BUILDERS_MYSQL_GROUP)
+builders-pgsql: DIRECT_BAKE_GROUP = $(BAKE_BUILDERS_PGSQL_GROUP)
+builders-sqlite3: DIRECT_BAKE_GROUP = $(BAKE_BUILDERS_SQLITE3_GROUP)
+runtime-mysql-all: DIRECT_BAKE_GROUP = $(BAKE_RUNTIME_MYSQL_ALL)
+runtime-mysql-minimal: DIRECT_BAKE_GROUP = $(BAKE_RUNTIME_MYSQL_MINIMAL)
+runtime-pgsql-all: DIRECT_BAKE_GROUP = $(BAKE_RUNTIME_PGSQL_ALL)
+runtime-pgsql-minimal: DIRECT_BAKE_GROUP = $(BAKE_RUNTIME_PGSQL_MINIMAL)
 
-builders-common: check-rhel-host
-	@echo "==> Bake group: $(BAKE_BUILDERS_COMMON_GROUP) (OS=$(OS))"
-	@$(bake_env) $(BAKE_BUILDERS_COMMON_GROUP)
-
-builders-mysql: check-rhel-host
-	@echo "==> Bake group: $(BAKE_BUILDERS_MYSQL_GROUP) (OS=$(OS))"
-	@$(bake_env) $(BAKE_BUILDERS_MYSQL_GROUP)
-
-builders-pgsql: check-rhel-host
-	@echo "==> Bake group: $(BAKE_BUILDERS_PGSQL_GROUP) (OS=$(OS))"
-	@$(bake_env) $(BAKE_BUILDERS_PGSQL_GROUP)
-
-builders-sqlite3: check-rhel-host
-	@echo "==> Bake group: $(BAKE_BUILDERS_SQLITE3_GROUP) (OS=$(OS))"
-	@$(bake_env) $(BAKE_BUILDERS_SQLITE3_GROUP)
+$(DIRECT_BAKE_TARGETS): %: check-rhel-host
+	@echo "==> Bake group: $(DIRECT_BAKE_GROUP) (OS=$(OS))"
+	@$(bake_env) $(DIRECT_BAKE_GROUP)
 
 builders: check-rhel-host
 	@echo "==> Bake groups: $(BAKE_BUILDERS_COMMON_GROUP) + $(BAKE_BUILDERS_GROUP) (DB=$(DB), OS=$(OS))"
 	@$(bake_env) $(BAKE_BUILDERS_COMMON_GROUP) $(BAKE_BUILDERS_GROUP)
-
-runtime-mysql-all: check-rhel-host
-	@echo "==> Bake group: $(BAKE_RUNTIME_MYSQL_ALL) (OS=$(OS))"
-	@$(bake_env) $(BAKE_RUNTIME_MYSQL_ALL)
-
-runtime-mysql-minimal: check-rhel-host
-	@echo "==> Bake group: $(BAKE_RUNTIME_MYSQL_MINIMAL) (OS=$(OS))"
-	@$(bake_env) $(BAKE_RUNTIME_MYSQL_MINIMAL)
-
-runtime-pgsql-all: check-rhel-host
-	@echo "==> Bake group: $(BAKE_RUNTIME_PGSQL_ALL) (OS=$(OS))"
-	@$(bake_env) $(BAKE_RUNTIME_PGSQL_ALL)
-
-runtime-pgsql-minimal: check-rhel-host
-	@echo "==> Bake group: $(BAKE_RUNTIME_PGSQL_MINIMAL) (OS=$(OS))"
-	@$(bake_env) $(BAKE_RUNTIME_PGSQL_MINIMAL)
 
 runtime-all: check-rhel-host
 	@if [ -z "$(BAKE_RUNTIME_ALL_GROUP)" ]; then \
@@ -282,6 +278,21 @@ runtime: runtime-minimal
 # Convenience: full build
 build: base builders runtime-minimal
 build-all: base builders runtime-all
+
+# Build Bridge Adapter from its separate private source tree.
+bridge-adapter: TARGET ?= distroless
+bridge-adapter: check-bake
+	@case "$(TARGET)" in \
+	  distroless) BAKE_TARGET="bridge-adapter" ;; \
+	  rhel)       BAKE_TARGET="bridge-adapter-rhel" ;; \
+	  *) \
+	    echo "ERROR: Unsupported Bridge Adapter TARGET=$(TARGET)."; \
+	    echo "Allowed values: distroless, rhel."; \
+	    exit 1; \
+	    ;; \
+	esac; \
+	echo "==> Bake target: $$BAKE_TARGET (sources=$(BRIDGE_ADAPTER_SOURCES))"; \
+	$(bridge_adapter_bake_env) "$$BAKE_TARGET"
 
 # Build a single bake target by name (not group)
 bake-target: check-rhel-host

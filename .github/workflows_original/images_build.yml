@@ -7,14 +7,15 @@ on:
       - 'trunk'
     paths:
       - 'Dockerfiles/**'
+      - '!Dockerfiles/bridge-adapter/**'
       - 'build.json'
       - '!**/README.md'
       - '!Dockerfiles/*/rhel/*'
       - '!Dockerfiles/*/windows/*'
       - '.github/workflows/images_build.yml'
       - '.github/actions/*'
-      - 'templates/entrypoints/*.sh'
-      - 'templates/entrypoints/lib/**'
+      - 'templates/entrypoints/**'
+      - '!templates/entrypoints/cmd/bridge-adapter/**'
       - 'templates/patches/**'
       - 'templates/sbom/**'
   schedule:
@@ -66,6 +67,37 @@ env:
   IDENTITY_REGEX: "${{ github.server_url }}/${{ github.repository }}/.github/"
 
 jobs:
+  test_entrypoints:
+    name: Test entrypoints
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: templates/entrypoints
+    env:
+      CGO_ENABLED: "0"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TRUNK_ONLY_EVENT == 'true' && env.TRUNK_GIT_BRANCH || '' }}
+          sparse-checkout: templates/entrypoints
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: templates/entrypoints/go.mod
+          cache-dependency-path: templates/entrypoints/go.sum
+
+      - name: Test entrypoints
+        run: |
+          openssl version
+          go test -count=1 ./...
+
+      - name: Build entrypoints
+        run: go build ./cmd/...
+
   init_build:
     name: Initialize build
     runs-on: ubuntu-26.04
@@ -118,7 +150,7 @@ jobs:
         env:
           MATRIX_FILE: ${{ env.MATRIX_FILE }}
         run: |
-          os_list="$(jq -c '.["os-linux"] | keys | map(select(. != "rhel"))' "$MATRIX_FILE")"
+          os_list="$(jq -ce '[.platforms | to_entries[] | select(.key != "rhel" and (.value.imagePlatforms[0] | startswith("linux/"))) | .key] | sort' "$MATRIX_FILE")"
 
           echo "::group::Operating System List"
           echo "$os_list"
@@ -129,12 +161,13 @@ jobs:
       - name: Prepare component builder list
         id: builders
         env:
+          OS_LIST: ${{ steps.os.outputs.list }}
           MATRIX_FILE: ${{ env.MATRIX_FILE }}
         run: |
-          builder_list="$(jq -c '
-            [.components | values[].base]
-            | map(select(length > 0))
-            | unique
+          builder_list="$(jq -ce --argjson oses "$OS_LIST" '
+            [. as $matrix | $oses[] as $os
+              | [$matrix.components[] | select(.platforms | index($os)) | .builder | select(. != null)]
+              | unique[] | {os: $os, build: .}]
           ' "$MATRIX_FILE")"
 
           echo "::group::Component Builder List"
@@ -146,9 +179,14 @@ jobs:
       - name: Prepare component list
         id: components
         env:
+          OS_LIST: ${{ steps.os.outputs.list }}
           MATRIX_FILE: ${{ env.MATRIX_FILE }}
         run: |
-          component_list="$(jq -c '.components | keys' "$MATRIX_FILE")"
+          component_list="$(jq -ce --argjson oses "$OS_LIST" '
+            [. as $matrix | $oses[] as $os
+              | $matrix.components | to_entries[] | select(.value.platforms | index($os))
+              | {os: $os, build: .key}]
+          ' "$MATRIX_FILE")"
 
           echo "::group::Zabbix Component List"
           echo "$component_list"
@@ -174,7 +212,7 @@ jobs:
   build_base:
     timeout-minutes: 30
     name: Build base on ${{ matrix.os }}
-    needs: init_build
+    needs: ["init_build", "test_entrypoints"]
     if: needs.init_build.outputs.need_rebuild == 'true'
     strategy:
       fail-fast: false
@@ -302,7 +340,7 @@ jobs:
           MATRIX_OS: ${{ matrix.os }}
           MATRIX_FILE: ${{ env.MATRIX_FILE }}
         run: |
-          platform_list="$(jq -r --arg os "$MATRIX_OS" '.["os-linux"][$os] | join(",")' "$MATRIX_FILE")"
+          platform_list="$(jq -er --arg os "$MATRIX_OS" '.platforms[$os].imagePlatforms | join(",")' "$MATRIX_FILE")"
 
           echo "::group::Platform List"
           echo "$platform_list"
@@ -367,17 +405,18 @@ jobs:
       - name: Image metadata
         env:
           CACHE_FILE_NAME: ${{ env.BASE_CACHE_FILE_NAME }}
-          METADATA: ${{ steps.docker_build.outputs.metadata }}
+          IMAGE_DIGEST: ${{ steps.docker_build.outputs.digest }}
+          IMAGE_NAME: ${{ fromJSON(steps.docker_build.outputs.metadata)['image.name'] }}
         run: |
+          jq -n --arg digest "$IMAGE_DIGEST" --arg name "$IMAGE_NAME" '{"containerimage.digest": $digest, "image.name": $name}' > "$CACHE_FILE_NAME"
+
           echo "::group::Image metadata"
-          echo "${METADATA}"
+          cat "$CACHE_FILE_NAME"
           echo "::endgroup::"
 
           echo "::group::Cache file name"
           echo "${CACHE_FILE_NAME}"
           echo "::endgroup::"
-
-          printf '%s' "${METADATA}" > "$CACHE_FILE_NAME"
 
       - name: Upload artifact metadata
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -392,8 +431,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: ${{ fromJson(needs.init_build.outputs.builders) }}
-        os: ${{ fromJson(needs.init_build.outputs.os) }}
+        include: ${{ fromJson(needs.init_build.outputs.builders) }}
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -417,7 +455,7 @@ jobs:
           MATRIX_OS: ${{ matrix.os }}
           MATRIX_FILE: ${{ env.MATRIX_FILE }}
         run: |
-          platform_list="$(jq -r --arg os "$MATRIX_OS" '.["os-linux"][$os] | join(",")' "$MATRIX_FILE")"
+          platform_list="$(jq -er --arg os "$MATRIX_OS" '.platforms[$os].imagePlatforms | join(",")' "$MATRIX_FILE")"
 
           echo "::group::Platform List"
           echo "$platform_list"
@@ -533,17 +571,18 @@ jobs:
       - name: Image metadata
         env:
           CACHE_FILE_NAME: ${{ env.BUILD_CACHE_FILE_NAME }}
-          METADATA: ${{ steps.docker_build.outputs.metadata }}
+          IMAGE_DIGEST: ${{ steps.docker_build.outputs.digest }}
+          IMAGE_NAME: ${{ fromJSON(steps.docker_build.outputs.metadata)['image.name'] }}
         run: |
+          jq -n --arg digest "$IMAGE_DIGEST" --arg name "$IMAGE_NAME" '{"containerimage.digest": $digest, "image.name": $name}' > "$CACHE_FILE_NAME"
+
           echo "::group::Image metadata"
-          echo "${METADATA}"
+          cat "$CACHE_FILE_NAME"
           echo "::endgroup::"
 
           echo "::group::Cache file name"
           echo "${CACHE_FILE_NAME}"
           echo "::endgroup::"
-
-          printf '%s' "${METADATA}" > "$CACHE_FILE_NAME"
 
       - name: Upload artifact metadata
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -558,8 +597,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: ${{ fromJson(needs.init_build.outputs.components) }}
-        os: ${{ fromJson(needs.init_build.outputs.os) }}
+        include: ${{ fromJson(needs.init_build.outputs.components) }}
 
     runs-on: ubuntu-26.04
     permissions:
@@ -688,24 +726,12 @@ jobs:
           MATRIX_BUILD: ${{ matrix.build }}
           MATRIX_FILE: ${{ env.MATRIX_FILE }}
         run: |
-          if [[ "$MATRIX_BUILD" == "web-service" ]]; then
-            case "$MATRIX_OS" in
-              alpine|centos|ol|ubuntu)
-                platform_list="linux/amd64,linux/arm64"
-                ;;
-              *)
-                platform_list="$(jq -r --arg os "$MATRIX_OS" '.["os-linux"][$os] | join(",")' "$MATRIX_FILE")"
-                ;;
-            esac
-          else
-            platform_list="$(jq -r --arg os "$MATRIX_OS" '.["os-linux"][$os] | join(",")' "$MATRIX_FILE")"
-          fi
-
-          if [[ "$MATRIX_BUILD" != agent* ]]; then
-            platform_list="${platform_list#linux/386,}"
-          fi
-
-          platform_list="${platform_list%,}"
+          platform_list="$(jq -er --arg os "$MATRIX_OS" --arg build "$MATRIX_BUILD" '
+            .components[$build].architectures as $arches
+            | .platforms[$os].imagePlatforms
+            | map(split("/")[1] as $arch | select($arches == null or ($arches | index($arch))))
+            | select(length > 0) | join(",")
+          ' "$MATRIX_FILE")"
 
           echo "::group::Platform List"
           echo "$platform_list"
@@ -720,7 +746,7 @@ jobs:
           MATRIX_BUILD: ${{ matrix.build }}
           MATRIX_FILE: ${{ env.MATRIX_FILE }}
         run: |
-          build_base="$(jq -r --arg build "$MATRIX_BUILD" '.components[$build].base' "$MATRIX_FILE")"
+          build_base="$(jq -r --arg build "$MATRIX_BUILD" '.components[$build].builder' "$MATRIX_FILE")"
 
           [[ -n "$build_base" && "$build_base" != "null" ]] || { echo "::error::Base image is not defined for $MATRIX_BUILD"; exit 1; }
 

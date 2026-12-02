@@ -11,7 +11,7 @@ variable "OS" {
 
 variable "ZBX_VERSION" {
   type        = string
-  default     = "7.4"
+  default     = "8.0"
   description = "Zabbix version used for build metadata and image layout"
 }
 
@@ -21,16 +21,28 @@ variable "GIT_BRANCH" {
   description = "Optional Git branch or tag passed to builder Dockerfiles"
 }
 
+variable "MCP_SERVER_VERSION" {
+  type        = string
+  default     = ""
+  description = "Optional Git branch or tag of the MCP server, which has its own release cycle"
+}
+
 variable "OS_BASE_IMAGE" {
   type        = string
-  default     = "alpine:3.24"
-  description = "Base image for images. Passed to Dockerfiles as OS_BASE_IMAGE"
+  default     = ""
+  description = "Optional override for the base image declared in each Dockerfile"
+}
+
+variable "ENTRYPOINT_BUILD_IMAGE" {
+  type        = string
+  default     = "golang:1.27.3-alpine"
+  description = "Go image used to build the Zabbix SNMP traps entrypoint"
 }
 
 variable "ZBX_IMAGE_TAG" {
   type        = string
   default     = "${OS}-${ZBX_VERSION}-local"
-  description = "Image tag for all images. For example, \"alpine-7.4-local\""
+  description = "Image tag for all images. For example, \"alpine-8.0-local\""
 }
 
 variable "PLATFORMS" {
@@ -49,6 +61,12 @@ variable "ZBX_IMAGE_PREFIX" {
   type        = string
   default     = "zabbix-"
   description = "Prefix for Zabbix images"
+}
+
+variable "BRIDGE_ADAPTER_SOURCES" {
+  type        = string
+  default     = "bridge_adapter_sources"
+  description = "Path to the private Zabbix Bridge Adapter source tree"
 }
 
 // ----- Groups -----
@@ -83,6 +101,7 @@ group "runtime-mysql-all" {
     "web-apache-mysql",
     "proxy-mysql",
     "snmptraps",
+    "mcp-server",
   ]
 }
 
@@ -96,6 +115,7 @@ group "runtime-pgsql-all" {
     "web-nginx-pgsql",
     "web-apache-pgsql",
     "snmptraps",
+    "mcp-server",
   ]
 }
 
@@ -146,7 +166,8 @@ group "default" {
 // ----- Common templates -----
 target "_common" {
   args = {
-    OS_BASE_IMAGE         = OS_BASE_IMAGE
+    OS_BASE_IMAGE         = notequal(OS_BASE_IMAGE, "") ? OS_BASE_IMAGE : null
+    ZBX_VERSION           = ZBX_VERSION
     BUILDKIT_INLINE_CACHE = "1"
   }
 
@@ -165,8 +186,9 @@ target "_builder_common" {
   }
 
   args = {
-    BUILD_BASE_IMAGE = "${ZBX_IMAGE_NAMESPACE}zabbix-build-base:${ZBX_IMAGE_TAG}"
-    GIT_BRANCH       = notequal(GIT_BRANCH, "") ? GIT_BRANCH : null
+    BUILD_BASE_IMAGE   = "${ZBX_IMAGE_NAMESPACE}zabbix-build-base:${ZBX_IMAGE_TAG}"
+    GIT_BRANCH         = notequal(GIT_BRANCH, "") ? GIT_BRANCH : null
+    MCP_SERVER_VERSION = notequal(MCP_SERVER_VERSION, "") ? MCP_SERVER_VERSION : null
   }
 }
 
@@ -211,6 +233,23 @@ target "_runtime_pgsql" {
 
 target "_runtime_nodb" {
   inherits = ["_common"]
+}
+
+target "_bridge_adapter_common" {
+  context = "Dockerfiles/bridge-adapter"
+
+  contexts = {
+    bridge_adapter_sources = BRIDGE_ADAPTER_SOURCES
+    config_templates        = "templates/config"
+    entrypoints             = "templates/entrypoints"
+  }
+
+  args = {
+    BUILDKIT_INLINE_CACHE = "1"
+    ZBX_VERSION          = ZBX_VERSION
+  }
+
+  platforms = notequal(PLATFORMS, "") ? split(",", replace(PLATFORMS, " ", "")) : null
 }
 
 // =========================
@@ -287,6 +326,13 @@ target "web-service" {
   inherits    = ["_runtime_build_common"]
   context     = "Dockerfiles/web-service/${OS}"
   tags        = ["${ZBX_IMAGE_NAMESPACE}${ZBX_IMAGE_PREFIX}web-service:${ZBX_IMAGE_TAG}"]
+}
+
+target "mcp-server" {
+  description = "Zabbix MCP server speaks the Model Context Protocol (MCP) on one side and the Zabbix API on the other, so that an AI agent can work incidents in Zabbix"
+  inherits    = ["_runtime_build_common"]
+  context     = "Dockerfiles/mcp-server/${OS}"
+  tags        = ["${ZBX_IMAGE_NAMESPACE}${ZBX_IMAGE_PREFIX}mcp-server:${ZBX_IMAGE_TAG}"]
 }
 
 target "server-mysql" {
@@ -372,5 +418,25 @@ target "snmptraps" {
     entrypoints      = "templates/entrypoints"
     scripts          = "templates/scripts/snmptraps"
   }
-  tags        = ["${ZBX_IMAGE_NAMESPACE}${ZBX_IMAGE_PREFIX}snmptraps:${ZBX_IMAGE_TAG}"]
+  args = {
+    ENTRYPOINT_BUILD_IMAGE = ENTRYPOINT_BUILD_IMAGE
+  }
+  tags = ["${ZBX_IMAGE_NAMESPACE}${ZBX_IMAGE_PREFIX}snmptraps:${ZBX_IMAGE_TAG}"]
+}
+
+// =========================
+// Zabbix Bridge Adapter
+// =========================
+target "bridge-adapter" {
+  description = "Zabbix Bridge Adapter (distroless)"
+  inherits    = ["_bridge_adapter_common"]
+  dockerfile  = "distroless/Dockerfile"
+  tags        = ["${ZBX_IMAGE_NAMESPACE}${ZBX_IMAGE_PREFIX}bridge-adapter:${ZBX_VERSION}"]
+}
+
+target "bridge-adapter-rhel" {
+  description = "Zabbix Bridge Adapter (Red Hat UBI Micro)"
+  inherits    = ["_bridge_adapter_common"]
+  dockerfile  = "rhel/Dockerfile"
+  tags        = ["${ZBX_IMAGE_NAMESPACE}${ZBX_IMAGE_PREFIX}bridge-adapter:${ZBX_VERSION}"]
 }

@@ -21,6 +21,65 @@ services:
   labels:
    com.zabbix.os: "${OS}"
 
+ server-history-init:
+  profiles:
+   - history-providers
+  extends:
+   file: compose_zabbix_components.yaml
+   service: server-history-init
+  image: "${ZABBIX_SERVER_MYSQL_IMAGE}:${ZBX_IMAGE_TAG}"
+  depends_on:
+   clickhouse:
+    condition: service_healthy
+    required: false
+   elasticsearch:
+    condition: service_healthy
+    required: false
+  labels:
+   com.zabbix.os: "${OS}"
+
+ server-telemetry-init:
+  profiles:
+   - telemetry
+  extends:
+   file: compose_zabbix_components.yaml
+   service: server-telemetry-init
+  image: "${ZABBIX_SERVER_MYSQL_IMAGE}:${ZBX_IMAGE_TAG}"
+  depends_on:
+   clickhouse:
+    condition: service_healthy
+    required: false
+  labels:
+   com.zabbix.os: "${OS}"
+
+ proxy-mysql-telemetry-init:
+  profiles:
+   - telemetry
+  extends:
+   file: compose_zabbix_components.yaml
+   service: proxy-mysql-telemetry-init
+  image: "${ZABBIX_PROXY_MYSQL_IMAGE}:${ZBX_IMAGE_TAG}"
+  depends_on:
+   clickhouse:
+    condition: service_healthy
+    required: false
+  labels:
+   com.zabbix.os: "${OS}"
+
+ proxy-sqlite3-telemetry-init:
+  profiles:
+   - telemetry
+  extends:
+   file: compose_zabbix_components.yaml
+   service: proxy-sqlite3-telemetry-init
+  image: "${ZABBIX_PROXY_SQLITE3_IMAGE}:${ZBX_IMAGE_TAG}"
+  depends_on:
+   clickhouse:
+    condition: service_healthy
+    required: false
+  labels:
+   com.zabbix.os: "${OS}"
+
  zabbix-server:
   extends:
    file: compose_zabbix_components.yaml
@@ -29,6 +88,12 @@ services:
   depends_on:
    server-db-init:
     condition: service_completed_successfully
+   server-history-init:
+    condition: service_completed_successfully
+    required: false
+   server-telemetry-init:
+    condition: service_completed_successfully
+    required: false
    mysql-server:
     condition: service_healthy
   labels:
@@ -39,6 +104,10 @@ services:
    file: compose_zabbix_components.yaml
    service: proxy-sqlite3
   image: "${ZABBIX_PROXY_SQLITE3_IMAGE}:${ZBX_IMAGE_TAG}"
+  depends_on:
+   proxy-sqlite3-telemetry-init:
+    condition: service_completed_successfully
+    required: false
   labels:
    com.zabbix.os: "${OS}"
 
@@ -50,6 +119,9 @@ services:
   depends_on:
    proxy-db-init:
     condition: service_completed_successfully
+   proxy-mysql-telemetry-init:
+    condition: service_completed_successfully
+    required: false
    mysql-server:
     condition: service_healthy
   labels:
@@ -113,6 +185,33 @@ services:
   labels:
    com.zabbix.os: "${OS}"
 
+ zabbix-mcp-server:
+  extends:
+   file: compose_zabbix_components.yaml
+   service: mcp-server
+  image: "${ZABBIX_MCP_SERVER_IMAGE}:${ZBX_IMAGE_TAG}"
+  labels:
+   com.zabbix.os: "${OS}"
+
+ bridge-adapter-init:
+  extends:
+   file: compose_zabbix_components.yaml
+   service: bridge-adapter-init
+  image: "${ZABBIX_BRIDGE_ADAPTER_IMAGE}:${ZBX_VERSION}"
+
+ zabbix-bridge-adapter:
+  extends:
+   file: compose_zabbix_components.yaml
+   service: bridge-adapter
+  image: "${ZABBIX_BRIDGE_ADAPTER_IMAGE}:${ZBX_VERSION}"
+  depends_on:
+   bridge-adapter-init:
+    condition: service_completed_successfully
+   zabbix-server:
+    condition: service_started
+   zabbix-web-nginx-mysql:
+    condition: service_healthy
+
  mysql-server:
   extends:
    file: compose_databases.yaml
@@ -123,13 +222,17 @@ services:
    file: compose_databases.yaml
    service: elasticsearch
 
+ clickhouse:
+  extends:
+   file: compose_databases.yaml
+   service: clickhouse
+
  selenium:
   extends:
    file: compose_additional_components.yaml
    service: selenium
 
  selenium-chrome:
-  platform: linux/amd64
   extends:
    file: compose_additional_components.yaml
    service: selenium-chrome
@@ -142,6 +245,7 @@ services:
 networks:
   frontend:
     driver: bridge
+    enable_ipv4: true
     enable_ipv6: "${FRONTEND_ENABLE_IPV6}"
     ipam:
       driver: "${FRONTEND_NETWORK_DRIVER}"
@@ -161,6 +265,8 @@ networks:
     internal: true
     ipam:
       driver: "${DATABASE_NETWORK_DRIVER}"
+      config:
+      - subnet: "${DATABASE_SUBNET}"
   tools_frontend:
     driver: bridge
     enable_ipv6: "${ADD_TOOLS_ENABLE_IPV6}"

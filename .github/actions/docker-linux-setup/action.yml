@@ -19,7 +19,7 @@ inputs:
 
   buildkit_image:
     required: false
-    default: moby/buildkit:v0.34.2
+    default: moby/buildkit:v0.35.1
     description: BuildKit image
 
   docker_username:

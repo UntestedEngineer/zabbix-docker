@@ -20,6 +20,9 @@ Upstream zabbix docker has moved to a github-actions style build structure where
 
 To run with netkos/act locally invoke a similar command within the project directory.  A secrets file and var file is necessary with the relevant contents
 
-```
-act --secret-file ../.secrets --var-file ../.vars -W .github/workflows/images_build_act.yml -s ACTIONS_STEP_DEBUG=true  > ../log.log
-```
+
+```act --secret-file ../.secrets --var-file ../.vars -W .github/workflows/images_build_act.yml -s ACTIONS_STEP_DEBUG=true  > ../log.log```
+### Compatibility notes
+
+> [!IMPORTANT]
+> Starting with Zabbix 8.0, `ZBX_SSO_SP_KEY`, `ZBX_SSO_SP_CERT` and `ZBX_SSO_IDP_CERT` contain inline key or certificate data instead of file paths. Use `ZBX_SSO_SP_KEYFILE`, `ZBX_SSO_SP_CERTFILE` and `ZBX_SSO_IDP_CERTFILE` to specify file paths. Files with the previously recognized fixed names (`sp.key`, `sp.crt`, `idp.crt`, `vault.crt` and `vault.key`) are no longer detected automatically; specify them explicitly using the corresponding `*FILE` variables.

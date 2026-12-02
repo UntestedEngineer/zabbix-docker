@@ -67,6 +67,81 @@ services:
    com.zabbix.company: "Zabbix SIA"
    com.zabbix.component: "server"
 
+ server-history-init:
+  init: true
+  attach: true
+  read_only: true
+  restart: no
+  volumes:
+   - /etc/localtime:/etc/localtime:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/enc:/var/lib/zabbix/enc:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/certs:/var/lib/zabbix/ssl/certs:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/keys:/var/lib/zabbix/ssl/keys:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/ssl_ca:/var/lib/zabbix/ssl/ssl_ca:ro
+  tmpfs:
+   - /tmp
+   - /var/lib/zabbix/ssl/ssl_ca_internal:mode=770,uid=1997,gid=0
+  networks:
+   database:
+  command: init_db_history_providers
+  env_file:
+   - path: ${ENV_VARS_DIRECTORY}/.env_srv
+     required: true
+   - path: ${ENV_VARS_DIRECTORY}/.env_srv_override
+     required: false
+
+ telemetry-init:
+  init: true
+  attach: true
+  read_only: true
+  restart: no
+  volumes:
+   - /etc/localtime:/etc/localtime:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/enc:/var/lib/zabbix/enc:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/certs:/var/lib/zabbix/ssl/certs:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/keys:/var/lib/zabbix/ssl/keys:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/ssl_ca:/var/lib/zabbix/ssl/ssl_ca:ro
+  tmpfs:
+   - /tmp
+   - /var/lib/zabbix/ssl/ssl_ca_internal:mode=770,uid=1997,gid=0
+  networks:
+   database:
+  command: init_db_telemetry
+
+ server-telemetry-init:
+  extends:
+   service: telemetry-init
+  env_file:
+   - path: ${ENV_VARS_DIRECTORY}/.env_srv
+     required: true
+   - path: ${ENV_VARS_DIRECTORY}/.env_srv_override
+     required: false
+
+ proxy-telemetry-init:
+  extends:
+   service: telemetry-init
+  env_file:
+   - path: ${ENV_VARS_DIRECTORY}/.env_prx
+     required: true
+
+ proxy-mysql-telemetry-init:
+  extends:
+   service: proxy-telemetry-init
+  env_file:
+   - path: ${ENV_VARS_DIRECTORY}/.env_prx_mysql
+     required: true
+   - path: ${ENV_VARS_DIRECTORY}/.env_prx_mysql_override
+     required: false
+
+ proxy-sqlite3-telemetry-init:
+  extends:
+   service: proxy-telemetry-init
+  env_file:
+   - path: ${ENV_VARS_DIRECTORY}/.env_prx_sqlite3
+     required: true
+   - path: ${ENV_VARS_DIRECTORY}/.env_prx_sqlite3_override
+     required: false
+
  server-mysql-db-init:
   init: true
   attach: true
@@ -84,9 +159,12 @@ services:
      required: true
    - path: ${ENV_VARS_DIRECTORY}/.env_srv
      required: true
+  environment:
+   - MYSQL_ROOT_PASSWORD_FILE=/run/secrets/MYSQL_ROOT_PASSWORD
   secrets:
    - MYSQL_USER
    - MYSQL_PASSWORD
+   - MYSQL_ROOT_PASSWORD
 #   - client-key.pem
 #   - client-cert.pem
 #   - root-ca.pem
@@ -233,12 +311,18 @@ services:
      published: "${ZABBIX_PROXY_SQLITE3_PORT}"
      protocol: tcp
      app_protocol: zabbix-trapper
+   - name: otlp-grpc
+     target: 4317
+     published: "${ZABBIX_PROXY_SQLITE3_APM_PORT}"
+     protocol: tcp
+     app_protocol: grpc
   env_file:
    - path: ${ENV_VARS_DIRECTORY}/.env_prx_sqlite3
      required: true
    - path: ${ENV_VARS_DIRECTORY}/.env_prx_sqlite3_override
      required: false
   networks:
+   database:
    backend:
     aliases:
      - zabbix-proxy-sqlite3
@@ -264,9 +348,12 @@ services:
      required: true
    - path: ${ENV_VARS_DIRECTORY}/.env_prx_mysql
      required: true
+  environment:
+   - MYSQL_ROOT_PASSWORD_FILE=/run/secrets/MYSQL_ROOT_PASSWORD
   secrets:
    - MYSQL_USER
    - MYSQL_PASSWORD
+   - MYSQL_ROOT_PASSWORD
 #   - client-key.pem
 #   - client-cert.pem
 #   - root-ca.pem
@@ -287,6 +374,11 @@ services:
      published: "${ZABBIX_PROXY_MYSQL_PORT}"
      protocol: tcp
      app_protocol: zabbix-trapper
+   - name: otlp-grpc
+     target: 4317
+     published: "${ZABBIX_PROXY_MYSQL_APM_PORT}"
+     protocol: tcp
+     app_protocol: grpc
 #  volumes:
 #   - mysql_socket:/var/run/mysqld/
   env_file:
@@ -334,6 +426,9 @@ services:
    - ${DATA_DIRECTORY}/etc/ssl/apache2:/etc/ssl/apache2:ro
    - ${DATA_DIRECTORY}/usr/share/zabbix/modules/:/usr/share/zabbix/modules/:ro
    - ${DATA_DIRECTORY}/var/lib/zabbix/enc:/var/lib/zabbix/enc:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/certs:/var/lib/zabbix/ssl/certs:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/keys:/var/lib/zabbix/ssl/keys:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/ssl_ca:/var/lib/zabbix/ssl/ssl_ca:ro
   tmpfs:
    - /tmp
    - /var/lib/php/session:mode=1777
@@ -360,6 +455,8 @@ services:
   networks:
    database:
    backend:
+    aliases:
+     - zabbix-web
    frontend:
   stop_grace_period: 10s
   sysctls:
@@ -428,6 +525,9 @@ services:
    - ${DATA_DIRECTORY}/etc/ssl/nginx:/etc/ssl/nginx:ro
    - ${DATA_DIRECTORY}/usr/share/zabbix/modules/:/usr/share/zabbix/modules/:ro
    - ${DATA_DIRECTORY}/var/lib/zabbix/enc:/var/lib/zabbix/enc:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/certs:/var/lib/zabbix/ssl/certs:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/keys:/var/lib/zabbix/ssl/keys:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/ssl_ca:/var/lib/zabbix/ssl/ssl_ca:ro
   tmpfs:
    - /tmp
    - /var/lib/php/session:mode=1777
@@ -454,6 +554,8 @@ services:
   networks:
    database:
    backend:
+    aliases:
+     - zabbix-web
    frontend:
   stop_grace_period: 10s
   sysctls:
@@ -480,6 +582,7 @@ services:
    backend:
     aliases:
      - zabbix-web-nginx-mysql
+     - zabbix-web-nginx
   labels:
    com.zabbix.description: "Zabbix frontend on Nginx web-server with MySQL database support"
    com.zabbix.dbtype: "mysql"
@@ -502,6 +605,7 @@ services:
    backend:
     aliases:
      - zabbix-web-nginx-pgsql
+     - zabbix-web-nginx
   labels:
    com.zabbix.description: "Zabbix frontend on Nginx web-server with PostgreSQL database support"
    com.zabbix.dbtype: "pgsql"
@@ -701,8 +805,8 @@ services:
   volumes:
    - ${DATA_DIRECTORY}/var/lib/zabbix/enc:/var/lib/zabbix/enc:ro
   tmpfs:
-   - /tmp
    - /var/lib/zabbix/enc_internal
+   - /tmp
   security_opt:
    - seccomp:${ENV_VARS_DIRECTORY}/chrome_dp.json
   deploy:
@@ -727,3 +831,101 @@ services:
    com.zabbix.description: "Zabbix web service"
    com.zabbix.company: "Zabbix SIA"
    com.zabbix.component: "web-service"
+
+ mcp-server:
+  profiles:
+   - full
+   - all
+  ports:
+   - name: zabbix-mcp-server
+     target: 8443
+     published: "${ZABBIX_MCP_SERVER_PORT}"
+     protocol: tcp
+     app_protocol: http
+  restart: "${RESTART_POLICY}"
+  attach: false
+  read_only: true
+  volumes:
+   - ${DATA_DIRECTORY}/var/lib/zabbix/enc:/var/lib/zabbix/enc:ro
+  tmpfs:
+   - /tmp
+   - /var/lib/zabbix/enc_internal:mode=0700,uid=1997,gid=0
+  deploy:
+   resources:
+    limits:
+      cpus: '0.5'
+      memory: 512M
+    reservations:
+      cpus: '0.25'
+      memory: 256M
+  env_file:
+   - path: ${ENV_VARS_DIRECTORY}/.env_mcp_server
+     required: true
+   - path: ${ENV_VARS_DIRECTORY}/.env_mcp_server_override
+     required: false
+  networks:
+   frontend:
+    aliases:
+     - zabbix-mcp-server
+   backend:
+  stop_grace_period: 5s
+  labels:
+   com.zabbix.description: "Zabbix MCP server"
+   com.zabbix.company: "Zabbix SIA"
+   com.zabbix.component: "mcp-server"
+
+ bridge-adapter-init:
+  init: true
+  profiles:
+   - bridge-adapter
+  restart: "on-failure:3"
+  attach: true
+  read_only: true
+  healthcheck:
+   disable: true
+  command:
+   - accept-license
+  volumes:
+   - /etc/localtime:/etc/localtime:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/bridge-adapter:/var/lib/zabbix/bridge-adapter:rw
+  env_file:
+   - path: ${ENV_VARS_DIRECTORY}/.env_bridge_adapter
+     required: true
+   - path: ${ENV_VARS_DIRECTORY}/.env_bridge_adapter_override
+     required: false
+  networks:
+   backend:
+  labels:
+   com.zabbix.description: "Zabbix Bridge Adapter EULA acceptance"
+   com.zabbix.company: "Zabbix SIA"
+   com.zabbix.component: "bridge-adapter-init"
+
+ bridge-adapter:
+  init: true
+  profiles:
+   - bridge-adapter
+  restart: "${RESTART_POLICY}"
+  attach: false
+  read_only: true
+  volumes:
+   - /etc/localtime:/etc/localtime:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/bridge-adapter:/var/lib/zabbix/bridge-adapter:rw
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/certs:/var/lib/zabbix/ssl/certs:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/keys:/var/lib/zabbix/ssl/keys:ro
+   - ${DATA_DIRECTORY}/var/lib/zabbix/ssl/ssl_ca:/var/lib/zabbix/ssl/ssl_ca:ro
+  tmpfs: /tmp
+  env_file:
+   - path: ${ENV_VARS_DIRECTORY}/.env_bridge_adapter
+     required: true
+   - path: ${ENV_VARS_DIRECTORY}/.env_bridge_adapter_override
+     required: false
+  networks:
+   backend:
+    aliases:
+     - zabbix-bridge-adapter
+   frontend:
+  stop_grace_period: 30s
+  labels:
+   com.zabbix.description: "Zabbix Bridge Adapter"
+   com.zabbix.company: "Zabbix SIA"
+   com.zabbix.component: "bridge-adapter"

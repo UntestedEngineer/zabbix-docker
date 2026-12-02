@@ -22,11 +22,11 @@ These are the only official Zabbix server Docker images. They are based on Alpin
     Zabbix server 6.0.* (tags: alpine-6.0.*, ubuntu-6.0.*, ol-6.0.*)
     Zabbix server 7.0 (tags: alpine-7.0-latest, ubuntu-7.0-latest, ol-7.0-latest)
     Zabbix server 7.0.* (tags: alpine-7.0.*, ubuntu-7.0.*, ol-7.0.*)
-    Zabbix server 7.2 (tags: alpine-7.2-latest, ubuntu-7.2-latest, ol-7.2-latest)
-    Zabbix server 7.2.* (tags: alpine-7.2.*, ubuntu-7.2.*, ol-7.2.*)
-    Zabbix server 7.4 (tags: alpine-7.4-latest, ubuntu-7.4-latest, ol-7.4-latest, alpine-latest, ubuntu-latest, ol-latest, latest)
+    Zabbix server 7.4 (tags: alpine-7.4-latest, ubuntu-7.4-latest, ol-7.4-latest)
     Zabbix server 7.4.* (tags: alpine-7.4.*, ubuntu-7.4.*, ol-7.4.*)
-    Zabbix server 8.0 (tags: alpine-trunk, ubuntu-trunk, ol-trunk)
+    Zabbix server 8.0 (tags: alpine-8.0-latest, ubuntu-8.0-latest, ol-8.0-latest, alpine-latest, ubuntu-latest, ol-latest, latest)
+    Zabbix server 8.0.* (tags: alpine-8.0.*, ubuntu-8.0.*, ol-8.0.*)
+    Zabbix server 8.2 (tags: alpine-trunk, ubuntu-trunk, ol-trunk)
 
 Images are updated when new releases are published. The image with ``latest`` tag is based on Alpine Linux.
 
@@ -68,6 +68,12 @@ The Zabbix server log is available through Docker's container log:
 ```console
 $ docker logs some-zabbix-server-pgsql
 ```
+
+## Entrypoint hooks
+
+Before starting the service, the image runs user-provided hooks from `/etc/zabbix/entrypoint.d` in filename order. Files ending in `.sh` are run with `/bin/sh`; other regular files are run directly when executable. Unsupported files are skipped. A failing hook stops container startup. Hooks inherit the container environment.
+
+Mount the directory read-only with `-v ./entrypoint.d:/etc/zabbix/entrypoint.d:ro`.
 
 ## Environment Variables
 
@@ -125,6 +131,60 @@ The variable is used to specify debug level. By default, value is ``3``. It is `
 
 The variable is used to specify timeout for processing checks. By default, value is ``3``.
 
+### `ZBX_HISTORYPROVIDER_<0-N>`
+
+History storage provider configuration in JSON format. Use consecutive indices starting with `0`.
+
+For ClickHouse, credentials and the TLS private key password can be set with the matching `_USERNAME`, `_PASSWORD`, and `_SSL_KEY_PASSWORD` variables or their `_FILE` alternatives.
+
+Certificate and key paths must be relative to `/var/lib/zabbix/ssl/certs` and `/var/lib/zabbix/ssl/keys`, respectively. CA certificates are read from `/var/lib/zabbix/ssl/ssl_ca`.
+
+### `ZBX_TELEMETRYPROVIDER_0`
+
+ClickHouse telemetry provider configuration in JSON format.
+
+Credentials and the TLS private key password can be set with the matching `_USERNAME`, `_PASSWORD`, and `_SSL_KEY_PASSWORD` variables or their `_FILE` alternatives.
+
+Certificate and key paths may be absolute or relative to `/var/lib/zabbix/ssl/certs` and `/var/lib/zabbix/ssl/keys`, respectively. CA certificates are read from `/var/lib/zabbix/ssl/ssl_ca`.
+
+### Storage provider schema preparation
+
+Use `ZBX_HISTORYPROVIDER_<N>_SCHEMA` or `ZBX_TELEMETRYPROVIDER_0_SCHEMA` to create or check the schema for the corresponding provider. The provider configuration must be JSON; ClickHouse requires an explicit `db`.
+
+```yaml
+environment:
+  ZBX_TELEMETRYPROVIDER_0: '{"provider":"clickhouse","url":"http://clickhouse:8123","db":"telemetry"}'
+  ZBX_TELEMETRYPROVIDER_0_USERNAME: zabbix
+  ZBX_TELEMETRYPROVIDER_0_PASSWORD: zabbix
+  ZBX_TELEMETRYPROVIDER_0_SCHEMA: '{"create":true}'
+  ZBX_HISTORYPROVIDER_0: '{"provider":"clickhouse","url":"http://clickhouse:8123","db":"history","types":["uint","dbl"]}'
+  ZBX_HISTORYPROVIDER_0_USERNAME: zabbix
+  ZBX_HISTORYPROVIDER_0_PASSWORD: zabbix
+  ZBX_HISTORYPROVIDER_0_SCHEMA: '{"create":true}'
+```
+
+Each provider has independent settings; history preparation covers only the selected `types`.
+
+- Unset or empty: no schema checks or creation.
+- `{"create":false}`: check that the required objects exist.
+- `{"create":true}`: create missing objects; existing definitions remain unchanged.
+
+Optional ClickHouse `_SCHEMA` settings: `cluster` (default empty), `replicated` (default `false`), `ttl` (seconds, default `2678400`; `0` disables TTL), and `partition` (`toDate` or `toYYYYMM`, default `toDate`). Cluster infrastructure and users must already be configured.
+
+Elasticsearch also accepts `shards` (default `5`) and `replicas` (default `1`):
+
+```yaml
+environment:
+  ZBX_HISTORYPROVIDER_0: '{"provider":"elasticsearch","url":"http://elasticsearch:9200","types":["uint","dbl"],"date_index":1}'
+  ZBX_HISTORYPROVIDER_0_SCHEMA: '{"create":true,"shards":1,"replicas":0}'
+```
+
+The Compose Elasticsearch service disables authentication. For an authenticated service, include credentials in `url`, for example `http://user:password@elasticsearch:9200`.
+
+For Elasticsearch, `create: true` creates indices with `date_index: 0`, or templates and pipelines with `date_index: 1`.
+
+With `_SCHEMA` set, preparation runs at every start and errors prevent Zabbix from starting. For separate initialization, set `_SCHEMA` only on a container running `init_db_history_providers` or `init_db_telemetry`.
+
 ### Other variables
 
 Additionally the image allows to specify many other environment variables listed below:
@@ -138,6 +198,8 @@ ZBX_DBTLSKEYFILE= # Available since 5.0.0
 ZBX_DBTLSCIPHER= # Available since 5.0.0
 ZBX_DBTLSCIPHER13= # Available since 5.0.0
 ZBX_VAULT=HashiCorp # Allowed values: HashiCorp, CyberArk. Required when Vault is used. Available since 6.2.0
+ZBX_VAULTAPPROLEID= # Available since 8.0.0
+ZBX_VAULTAPPSECRETID= # Available since 8.0.0
 ZBX_VAULTDBPATH= # Available since 5.2.0
 ZBX_VAULTPREFIX= # Available since 7.0.0
 ZBX_VAULTURL=https://127.0.0.1:8200 # Available since 5.2.0
@@ -150,9 +212,21 @@ ZBX_LISTENBACKLOG=
 ZBX_STARTREPORTWRITERS=0 # Available since 5.4.0
 ZBX_WEBSERVICEURL=http://zabbix-web-service:10053/report # Available since 5.4.0
 ZBX_SERVICEMANAGERSYNCFREQUENCY=60 # Available since 6.0.0
-ZBX_HISTORYSTORAGEURL= # Available since 3.4.0
-ZBX_HISTORYSTORAGETYPES=uint,dbl,str,log,text # Available since 3.4.0
-ZBX_ENABLEGLOBALSCRIPTS=0 # Available since 7.0.0
+ZBX_HISTORYPROVIDER_<0-N>=
+ZBX_HISTORYPROVIDER_<0-N>_USERNAME=
+ZBX_HISTORYPROVIDER_<0-N>_USERNAME_FILE=
+ZBX_HISTORYPROVIDER_<0-N>_PASSWORD=
+ZBX_HISTORYPROVIDER_<0-N>_PASSWORD_FILE=
+ZBX_HISTORYPROVIDER_<0-N>_SSL_KEY_PASSWORD=
+ZBX_HISTORYPROVIDER_<0-N>_SSL_KEY_PASSWORD_FILE=
+ZBX_TELEMETRYPROVIDER_0=
+ZBX_TELEMETRYPROVIDER_0_USERNAME=
+ZBX_TELEMETRYPROVIDER_0_USERNAME_FILE=
+ZBX_TELEMETRYPROVIDER_0_PASSWORD=
+ZBX_TELEMETRYPROVIDER_0_PASSWORD_FILE=
+ZBX_TELEMETRYPROVIDER_0_SSL_KEY_PASSWORD=
+ZBX_TELEMETRYPROVIDER_0_SSL_KEY_PASSWORD_FILE=
+ZBX_ENABLEGLOBALSCRIPTS=1 # Available since 7.0.0
 ZBX_ALLOWSOFTWAREUPDATECHECK=1 # Available since 7.0.0
 ZBX_MAXCONCURRENTCHECKSPERPOLLER=1000 # Available since 7.0.0
 ZBX_STARTAGENTPOLLERS=1 # Available since 7.0.0
@@ -164,7 +238,7 @@ ZBX_STARTPREPROCESSORS=16 # Available since 3.4.0
 ZBX_STARTPOLLERSUNREACHABLE=1
 ZBX_STARTTRAPPERS=5
 ZBX_STARTPINGERS=1
-ZBX_STARTDISCOVERERS=5
+ZBX_STARTDISCOVERERS=1
 ZBX_STARTHISTORYPOLLERS=5 # Available since 5.4.0
 ZBX_STARTHTTPPOLLERS=1
 ZBX_STARTODBCPOLLERS=1 # Available since 6.0.0
@@ -199,7 +273,6 @@ ZBX_NODEADDRESSPORT=10051 # Allowed to use with ZBX_AUTONODEADDRESS variable onl
 ZBX_NODEADDRESS=localhost # Available since 6.0.0
 ZBX_HISTORYCACHESIZE=16M
 ZBX_HISTORYINDEXCACHESIZE=4M
-ZBX_HISTORYSTORAGEDATEINDEX=0 # Available since 4.0.0
 ZBX_TRENDCACHESIZE=4M
 ZBX_TRENDFUNCTIONCACHESIZE=4M
 ZBX_VALUECACHESIZE=8M
@@ -207,7 +280,7 @@ ZBX_TRAPPERTIMEOUT=300
 ZBX_UNREACHABLEPERIOD=45
 ZBX_UNAVAILABLEDELAY=60
 ZBX_UNREACHABLEDELAY=15
-ZBX_LOGSLOWQUERIES=3000
+ZBX_LOGSLOWQUERIES=0
 ZBX_STARTPROXYPOLLERS=1
 ZBX_PROXYCONFIGFREQUENCY=10
 ZBX_PROXYDATAFREQUENCY=1
@@ -226,13 +299,16 @@ ZBX_TLSCIPHERCERT= # Available since 4.4.7
 ZBX_TLSCIPHERCERT13= # Available since 4.4.7
 ZBX_TLSCIPHERPSK= # Available since 4.4.7
 ZBX_TLSCIPHERPSK13= # Available since 4.4.7
-ZBX_TLS_FRONTENDACCEPT= # Available since 7.4.0
+ZBX_TLS_FRONTENDACCEPT=unencrypted # Available since 7.4.0
 ZBX_FRONTENDALLOWEDIP= # Available since 7.4.0
 ZBX_TLSFRONTENDCERTISSUER= # Available since 7.4.0
 ZBX_TLSFRONTENDCERTSUBJECT= # Available since 7.4.0
 ZBX_WEBDRIVERURL= # Available since 7.0.0
 ZBX_STARTBROWSERPOLLERS=1 # Available since 7.0.0
+ZBX_ENABLEMOBILEDEVICES=1 # Available since 8.0.0
+ZBX_BRIDGEADAPTERURL= # Available since 8.0.0
 ZBX_STARTSNMPPOLLERS=1 # Available since 7.0.0
+ZBX_STARTTELEMETRYQUERYPOLLERS=1 # Available since 8.0.0
 
 ```
 
@@ -313,7 +389,7 @@ Oracle Linux is an open-source operating system available under the GNU General 
 
 ## Documentation
 
-Documentation for this image is stored in the [`server-pgsql/` directory](https://github.com/zabbix/zabbix-docker/tree/7.4/Dockerfiles/server-pgsql) of the [`zabbix/zabbix-docker` GitHub repo](https://github.com/zabbix/zabbix-docker/). Be sure to familiarize yourself with the [repository's `README.md` file](https://github.com/zabbix/zabbix-docker/blob/7.4/README.md) before attempting a pull request.
+Documentation for this image is stored in the [`server-pgsql/` directory](https://github.com/zabbix/zabbix-docker/tree/8.0/Dockerfiles/server-pgsql) of the [`zabbix/zabbix-docker` GitHub repo](https://github.com/zabbix/zabbix-docker/). Be sure to familiarize yourself with the [repository's `README.md` file](https://github.com/zabbix/zabbix-docker/blob/8.0/README.md) before attempting a pull request.
 
 ## Issues
 

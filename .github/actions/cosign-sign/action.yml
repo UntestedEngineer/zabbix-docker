@@ -47,5 +47,5 @@ runs:
         echo "::endgroup::"
 
         echo "::group::Signing"
-        cosign sign --key env://COSIGN_PRIVATE_KEY "${images[@]}"
+        cosign sign --yes --key env://COSIGN_PRIVATE_KEY "${images[@]}"
         echo "::endgroup::"
