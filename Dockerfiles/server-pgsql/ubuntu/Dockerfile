@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.6
 ARG OS_BASE_IMAGE=ubuntu:resolute
 ARG MAJOR_VERSION=8.0
-ARG ZBX_VERSION=${MAJOR_VERSION}.0
+ARG ZBX_VERSION=${MAJOR_VERSION}.1
 ARG BUILD_BASE_IMAGE=zabbix/zabbix-build-pgsql:ubuntu-${ZBX_VERSION}
 
 FROM ${BUILD_BASE_IMAGE} AS builder
@@ -27,6 +27,7 @@ ARG ZBX_VERSION
 ARG ZBX_SOURCES=https://git.zabbix.com/scm/zbx/zabbix.git
 ARG ZBX_PRODUCT_REF=${ZBX_VERSION}
 ARG ZBX_PRODUCT_REVISION=unknown
+ARG TARGETARCH
 
 ENV TERM=xterm \
     ZBX_VERSION=${ZBX_VERSION} \
@@ -43,9 +44,8 @@ ENV ZBX_DB_NAME=dummy_db_name \
     ZBX_EXPORTDIR=${ZABBIX_USER_HOME_DIR}/export/ \
     ZBX_SNMPTRAPPERFILE=${ZABBIX_USER_HOME_DIR}/snmptraps/snmptraps.log \
     ZBX_SSHKEYLOCATION=${ZABBIX_USER_HOME_DIR}/ssh_keys/ \
-    ZBX_SSLCERTLOCATION=${ZABBIX_USER_HOME_DIR}/ssl/certs/ \
-    ZBX_SSLKEYLOCATION=${ZABBIX_USER_HOME_DIR}/ssl/keys/ \
-    ZBX_SSLCALOCATION=${ZABBIX_USER_HOME_DIR}/ssl/ssl_ca_internal/
+    ZBX_SSLCERTLOCATION=/run/zabbix/secrets/ssl/certs/ \
+    ZBX_SSLKEYLOCATION=/run/zabbix/secrets/ssl/keys/
 
 LABEL org.opencontainers.image.authors="Alexey Pustovalov <alexey.pustovalov@zabbix.com>" \
       org.opencontainers.image.description="Zabbix server with PostgreSQL database support" \
@@ -68,8 +68,8 @@ COPY --from=builder /tmp/zabbix-${ZBX_VERSION}-output/server/conf/ ${ZABBIX_CONF
 COPY --from=builder /tmp/zabbix-${ZBX_VERSION}-output/server/sbom/ /usr/share/doc/zabbix/sbom/
 COPY --from=builder /tmp/zabbix-${ZBX_VERSION}-output/server/database/ /usr/share/doc/zabbix-server-postgresql/
 
-RUN --mount=type=cache,target=/var/cache/apt/,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt/,sharing=locked \
+RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt/,sharing=locked \
+    --mount=type=cache,id=apt-lib-${TARGETARCH},target=/var/lib/apt/,sharing=locked \
     set -eux && \
     INSTALL_PKGS="bash \
             ca-certificates \
@@ -132,7 +132,14 @@ RUN --mount=type=cache,target=/var/cache/apt/,sharing=locked \
         ${ZABBIX_USER_HOME_DIR} \
         ${ZABBIX_USER_HOME_DIR}/dbscripts \
         ${ZABBIX_USER_HOME_DIR}/enc \
-        ${ZABBIX_USER_HOME_DIR}/enc_internal \
+        /run/zabbix/secrets/database \
+        /run/zabbix/secrets/providers \
+        /run/zabbix/secrets/ssl/ca \
+        /run/zabbix/secrets/ssl/certs \
+        /run/zabbix/secrets/ssl/keys \
+        /run/zabbix/secrets/tls \
+        /run/zabbix/secrets/vault \
+        /run/zabbix/secrets_internal \
         ${ZABBIX_USER_HOME_DIR}/export \
         ${ZABBIX_USER_HOME_DIR}/mibs \
         ${ZABBIX_USER_HOME_DIR}/modules \
@@ -142,11 +149,11 @@ RUN --mount=type=cache,target=/var/cache/apt/,sharing=locked \
         ${ZABBIX_USER_HOME_DIR}/ssl/certs \
         ${ZABBIX_USER_HOME_DIR}/ssl/keys \
         ${ZABBIX_USER_HOME_DIR}/ssl/ssl_ca \
-        ${ZABBIX_USER_HOME_DIR}/ssl/ssl_ca_internal \
         /usr/lib/zabbix/alertscripts \
         /usr/lib/zabbix/externalscripts \
         /usr/share/doc/zabbix-server-postgresql && \
     FIX_PERM_LIST="\
+        /run/zabbix/secrets_internal/ \
         ${ZABBIX_CONF_DIR}/zabbix_server_modules.conf \
         ${ZABBIX_USER_HOME_DIR}/" && \
     chown --quiet -R zabbix:0 ${FIX_PERM_LIST} && \

@@ -36,10 +36,6 @@ func prepareService(env bootstrap.Environment) error {
 		return err
 	}
 
-	if err := config.ProcessTLSFiles(env, homeDir); err != nil {
-		return err
-	}
-
 	if err := updatePluginConfig(homeDir, configDir); err != nil {
 		return err
 	}
@@ -86,6 +82,7 @@ func updatePluginConfig(homeDir, configDir string) error {
 		{"postgresql.conf", "Plugins.PostgreSQL.System.Path", "postgresql"},
 		{"mssql.conf", "Plugins.MSSQL.System.Path", "mssql"},
 		{"ember.conf", "Plugins.EmberPlus.System.Path", "ember-plus"},
+		{"ceph.conf", "Plugins.Ceph.System.Path", "ceph"},
 	}
 
 	if _, err := exec.LookPath(nvidiaCommand); err == nil {
@@ -105,5 +102,6 @@ func updatePluginConfig(homeDir, configDir string) error {
 }
 
 func main() {
-	bootstrap.Main(bootstrap.Service(agent2Binary, prepareService))
+	entry := bootstrap.Service(agent2Binary, prepareService)
+	bootstrap.Main(bootstrap.WithResolvedSecrets(bootstrap.SecretsAgent2, agent2Binary, entry))
 }

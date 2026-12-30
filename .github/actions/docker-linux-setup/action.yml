@@ -19,7 +19,7 @@ inputs:
 
   buildkit_image:
     required: false
-    default: moby/buildkit:v0.35.1
+    default: moby/buildkit:v0.35.2
     description: BuildKit image
 
   docker_username:
@@ -35,11 +35,47 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Prepare QEMU platform list
+      id: qemu
+      shell: bash
+      env:
+        PLATFORMS: ${{ inputs.platforms }}
+      run: |
+        if [[ -z "$PLATFORMS" || "$PLATFORMS" == "all" ]]; then
+          qemu_platforms="$PLATFORMS"
+        else
+          qemu_platforms=""
+          IFS=',' read -ra build_platforms <<< "$PLATFORMS"
+
+          for platform in "${build_platforms[@]}"; do
+            arch="${platform#linux/}"
+            arch="${arch%%/*}"
+
+            case "$arch" in
+              amd64|386|"")
+                continue
+                ;;
+            esac
+
+            case ",$qemu_platforms," in
+              *",$arch,"*) ;;
+              *) qemu_platforms="${qemu_platforms:+$qemu_platforms,}$arch" ;;
+            esac
+          done
+        fi
+
+        echo "::group::QEMU Platform List"
+        echo "${qemu_platforms:-<none>}"
+        echo "::endgroup::"
+
+        echo "platforms=$qemu_platforms" >> "$GITHUB_OUTPUT"
+
     - name: Set up QEMU
+      if: ${{ steps.qemu.outputs.platforms != '' }}
       uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       with:
         image: ${{ inputs.qemu_image }}
-        platforms: ${{ inputs.platforms }}
+        platforms: ${{ steps.qemu.outputs.platforms }}
 
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

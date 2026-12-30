@@ -4,23 +4,19 @@ package bootstrap
 
 import (
 	"reflect"
-	"strings"
 	"testing"
+
+	"github.com/zabbix/zabbix-docker/templates/entrypoints/internal/testutil"
 )
 
 func TestResolveDBTLS(t *testing.T) {
-	env := Environment{"ZBX_DBTLSCONNECT": "verify_ca", "ZBX_DBTLSCAFILE": "ca.pem"}
+	env := Environment{"ZBX_DBTLSCONNECT": "verify_ca", "ZBX_DBTLSCAFILE": "/run/secrets/ca.pem"}
 	config, err := ResolveServiceDBTLS(env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := "/run/secrets/ca.pem"; config.CAFile != want || env["ZBX_DBTLSCAFILE"] != want {
 		t.Fatalf("resolved DB TLS file = %q, environment = %q", config.CAFile, env["ZBX_DBTLSCAFILE"])
-	}
-
-	env = Environment{"ZBX_DBTLSCONNECT": "verify_ca", "ZBX_DBTLSCAFILE": "../ca.pem"}
-	if _, err := ResolveServiceDBTLS(env); err == nil {
-		t.Fatal("escaping DB TLS path was accepted")
 	}
 
 	env = Environment{"ZBX_DBTLSCAFILE": "missing.pem"}
@@ -105,18 +101,57 @@ func TestFrontendDBTLS(t *testing.T) {
 	}
 }
 
+func TestFrontendDBTLSBooleanValues(t *testing.T) {
+	for _, value := range []string{"true", "TRUE", "1", "yes", "on"} {
+		t.Run("encryption enabled "+value, func(t *testing.T) {
+			checkFrontendDBTLSMode(t, Environment{"ZBX_DB_ENCRYPTION": value}, "required")
+		})
+		t.Run("host verification enabled "+value, func(t *testing.T) {
+			checkFrontendDBTLSMode(t, Environment{
+				"ZBX_DB_ENCRYPTION": "true", "ZBX_DB_VERIFY_HOST": value, "ZBX_DBTLSCAFILE": "/ca.pem",
+			}, "verify_full")
+		})
+	}
+
+	for _, value := range []string{"", "false", "FALSE", "0", "no", "off", "invalid"} {
+		name := value
+		if name == "" {
+			name = "empty"
+		}
+		t.Run("encryption disabled "+name, func(t *testing.T) {
+			checkFrontendDBTLSMode(t, Environment{"ZBX_DB_ENCRYPTION": value}, "")
+		})
+		t.Run("host verification disabled "+name, func(t *testing.T) {
+			checkFrontendDBTLSMode(t, Environment{
+				"ZBX_DB_ENCRYPTION": "true", "ZBX_DB_VERIFY_HOST": value, "ZBX_DBTLSCAFILE": "/ca.pem",
+			}, "verify_ca")
+		})
+	}
+}
+
+func checkFrontendDBTLSMode(t *testing.T, env Environment, want string) {
+	t.Helper()
+	settings, err := ResolveFrontendDBTLS(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.ConnectMode != want {
+		t.Fatalf("connection mode = %q, want %q", settings.ConnectMode, want)
+	}
+}
+
 func TestResolveDBPort(t *testing.T) {
 	tests := []struct {
-		name      string
-		value     string
-		want      string
-		wantError bool
+		name    string
+		value   string
+		want    string
+		wantErr string
 	}{
 		{name: "default", want: "5432"},
 		{name: "configured", value: "15432", want: "15432"},
 		{name: "maximum", value: "65535", want: "65535"},
-		{name: "not numeric", value: "postgresql", wantError: true},
-		{name: "out of range", value: "65536", wantError: true},
+		{name: "not numeric", value: "postgresql", wantErr: "DB_SERVER_PORT"},
+		{name: "out of range", value: "65536", wantErr: "DB_SERVER_PORT"},
 	}
 
 	for _, test := range tests {
@@ -127,13 +162,8 @@ func TestResolveDBPort(t *testing.T) {
 			}
 
 			got, err := ResolveDBPort(env, "5432")
-			if (err != nil) != test.wantError {
-				t.Fatalf("ResolveDBPort() error = %v, wantError = %t", err, test.wantError)
-			}
-			if test.wantError {
-				if !strings.Contains(err.Error(), "DB_SERVER_PORT") {
-					t.Fatalf("ResolveDBPort() error = %v, want DB_SERVER_PORT context", err)
-				}
+			testutil.CheckError(t, err, test.wantErr)
+			if test.wantErr != "" {
 				return
 			}
 			if got != test.want || env["DB_SERVER_PORT"] != test.want {

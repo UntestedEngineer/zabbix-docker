@@ -16,7 +16,7 @@ The server performs the polling and trapping of data, it calculates triggers, se
 
 # Zabbix server images
 
-These are the only official Zabbix server Docker images. They are based on Alpine Linux v3.24, Ubuntu 26.04 (resolute), CentOS Stream 10 and Oracle Linux 10 images. The available versions of Zabbix server are:
+These are the only official Zabbix server Docker images. They are based on Alpine Linux v3.25, Ubuntu 26.04 (resolute), CentOS Stream 10 and Oracle Linux 10 images. The available versions of Zabbix server are:
 
     Zabbix server 6.0 (tags: alpine-6.0-latest, ubuntu-6.0-latest, ol-6.0-latest)
     Zabbix server 6.0.* (tags: alpine-6.0.*, ubuntu-6.0.*, ol-6.0.*)
@@ -28,7 +28,7 @@ These are the only official Zabbix server Docker images. They are based on Alpin
     Zabbix server 8.0.* (tags: alpine-8.0.*, ubuntu-8.0.*, ol-8.0.*)
     Zabbix server 8.2 (tags: alpine-trunk, ubuntu-trunk, ol-trunk)
 
-Images are updated when new releases are published. The image with ``latest`` tag is based on Alpine Linux.
+The image with ``latest`` tag is based on Alpine Linux.
 
 The image uses PostgreSQL database. It uses the next procedure to start:
 - Checking database availability
@@ -54,6 +54,8 @@ Where `some-zabbix-server-pgsql` is the name you want to assign to your containe
 > Additionally fping executing in non-root environments can require sysctl modification:
 > `net.ipv4.ping_group_range=0 1995`
 > where 1995 is `zabbix` GID.
+> With `no-new-privileges` enabled, `--cap-add=net_raw` has no effect on fping. In this mode fping 5.1 in Ubuntu-based images loses all replies;
+> set `ZBX_SOURCEIP=0.0.0.0` or use Alpine-based images.
 
 ## Container shell access and viewing Zabbix server logs
 
@@ -131,13 +133,13 @@ The variable is used to specify debug level. By default, value is ``3``. It is `
 
 The variable is used to specify timeout for processing checks. By default, value is ``3``.
 
-### `ZBX_HISTORYPROVIDER_<0-N>`
+### `ZBX_HISTORYPROVIDER_<N>`
 
 History storage provider configuration in JSON format. Use consecutive indices starting with `0`.
 
 For ClickHouse, credentials and the TLS private key password can be set with the matching `_USERNAME`, `_PASSWORD`, and `_SSL_KEY_PASSWORD` variables or their `_FILE` alternatives.
 
-Certificate and key paths must be relative to `/var/lib/zabbix/ssl/certs` and `/var/lib/zabbix/ssl/keys`, respectively. CA certificates are read from `/var/lib/zabbix/ssl/ssl_ca`.
+TLS material can be supplied using the matching `_SSL_CA`, `_SSL_CERT` and `_SSL_KEY` variables or their `*FILE` alternatives. Relative `*FILE` paths are resolved against `/run/zabbix/secrets/providers/history-<N>`. The deprecated JSON fields `ssl_cert_file` and `ssl_key_file` accept absolute paths or paths relative to `/run/zabbix/secrets/ssl/certs` and `/run/zabbix/secrets/ssl/keys`, respectively.
 
 ### `ZBX_TELEMETRYPROVIDER_0`
 
@@ -145,7 +147,7 @@ ClickHouse telemetry provider configuration in JSON format.
 
 Credentials and the TLS private key password can be set with the matching `_USERNAME`, `_PASSWORD`, and `_SSL_KEY_PASSWORD` variables or their `_FILE` alternatives.
 
-Certificate and key paths may be absolute or relative to `/var/lib/zabbix/ssl/certs` and `/var/lib/zabbix/ssl/keys`, respectively. CA certificates are read from `/var/lib/zabbix/ssl/ssl_ca`.
+TLS material can be supplied using the matching `_SSL_CA`, `_SSL_CERT` and `_SSL_KEY` variables or their `*FILE` alternatives. Relative `*FILE` paths are resolved against `/run/zabbix/secrets/providers/telemetry-0`. The deprecated JSON fields `ssl_cert_file` and `ssl_key_file` accept absolute paths or paths relative to `/run/zabbix/secrets/ssl/certs` and `/run/zabbix/secrets/ssl/keys`, respectively.
 
 ### Storage provider schema preparation
 
@@ -153,7 +155,7 @@ Use `ZBX_HISTORYPROVIDER_<N>_SCHEMA` or `ZBX_TELEMETRYPROVIDER_0_SCHEMA` to crea
 
 ```yaml
 environment:
-  ZBX_TELEMETRYPROVIDER_0: '{"provider":"clickhouse","url":"http://clickhouse:8123","db":"telemetry"}'
+  ZBX_TELEMETRYPROVIDER_0: '{"provider":"clickhouse","url":"http://clickhouse:8123","db":"telemetry","vault_path":""}'
   ZBX_TELEMETRYPROVIDER_0_USERNAME: zabbix
   ZBX_TELEMETRYPROVIDER_0_PASSWORD: zabbix
   ZBX_TELEMETRYPROVIDER_0_SCHEMA: '{"create":true}'
@@ -190,66 +192,89 @@ With `_SCHEMA` set, preparation runs at every start and errors prevent Zabbix fr
 Additionally the image allows to specify many other environment variables listed below:
 
 ```
-ZBX_ALLOWUNSUPPORTEDDBVERSIONS=0 # Available since 6.0.0
-ZBX_DBTLSCONNECT= # Available since 5.0.0
-ZBX_DBTLSCAFILE= # Available since 5.0.0
-ZBX_DBTLSCERTFILE= # Available since 5.0.0
-ZBX_DBTLSKEYFILE= # Available since 5.0.0
-ZBX_DBTLSCIPHER= # Available since 5.0.0
-ZBX_DBTLSCIPHER13= # Available since 5.0.0
-ZBX_VAULT=HashiCorp # Allowed values: HashiCorp, CyberArk. Required when Vault is used. Available since 6.2.0
+ZBX_ALLOWUNSUPPORTEDDBVERSIONS=0
+ZBX_DBTLSCONNECT=
+ZBX_DBTLSCAFILE=
+ZBX_DBTLSCA=
+ZBX_DBTLSCERTFILE=
+ZBX_DBTLSCERT=
+ZBX_DBTLSKEYFILE=
+ZBX_DBTLSKEY=
+ZBX_DBTLSCIPHER=
+ZBX_DBTLSCIPHER13=
+ZBX_VAULT=HashiCorp # Allowed values: HashiCorp, CyberArk. Required when Vault is used.
 ZBX_VAULTAPPROLEID= # Available since 8.0.0
+ZBX_VAULTAPPROLEID_FILE= # Available since 8.0.0
 ZBX_VAULTAPPSECRETID= # Available since 8.0.0
-ZBX_VAULTDBPATH= # Available since 5.2.0
-ZBX_VAULTPREFIX= # Available since 7.0.0
-ZBX_VAULTURL=https://127.0.0.1:8200 # Available since 5.2.0
-VAULT_TOKEN= # Available since 5.2.0
-ZBX_VAULTTLSCERTFILE= # Available since 6.2.0
-ZBX_VAULTTLSKEYFILE= # Available since 6.2.0
+ZBX_VAULTAPPSECRETID_FILE= # Available since 8.0.0
+ZBX_VAULTDBPATH=
+ZBX_VAULTPREFIX=
+ZBX_VAULTURL=https://127.0.0.1:8200
+ZBX_VAULT_SSL_VERIFY=true
+VAULT_TOKEN=
+VAULT_TOKEN_FILE= # Available since 8.0.0
+ZBX_VAULTTLSCERTFILE=
+ZBX_VAULTTLSCERT=
+ZBX_VAULTTLSKEYFILE=
+ZBX_VAULTTLSKEY=
 ZBX_LISTENIP=
 ZBX_LISTENPORT=10051
 ZBX_LISTENBACKLOG=
-ZBX_STARTREPORTWRITERS=0 # Available since 5.4.0
-ZBX_WEBSERVICEURL=http://zabbix-web-service:10053/report # Available since 5.4.0
-ZBX_SERVICEMANAGERSYNCFREQUENCY=60 # Available since 6.0.0
-ZBX_HISTORYPROVIDER_<0-N>=
-ZBX_HISTORYPROVIDER_<0-N>_USERNAME=
-ZBX_HISTORYPROVIDER_<0-N>_USERNAME_FILE=
-ZBX_HISTORYPROVIDER_<0-N>_PASSWORD=
-ZBX_HISTORYPROVIDER_<0-N>_PASSWORD_FILE=
-ZBX_HISTORYPROVIDER_<0-N>_SSL_KEY_PASSWORD=
-ZBX_HISTORYPROVIDER_<0-N>_SSL_KEY_PASSWORD_FILE=
-ZBX_TELEMETRYPROVIDER_0=
+ZBX_STARTREPORTWRITERS=0
+ZBX_WEBSERVICEURL=http://zabbix-web-service:10053/report
+ZBX_SERVICEMANAGERSYNCFREQUENCY=60
+ZBX_HISTORYPROVIDER_<N>={"provider":"clickhouse","url":"http://clickhouse:8123","db":"zabbix","types":["uint","dbl","str","log","text","json"],"log_slow_queries":1000,"source_ip":"","precache":1,"ssl_verify_peer":false,"ssl_verify_host":false}
+ZBX_HISTORYPROVIDER_<N>_SCHEMA={"create":true,"cluster":"","replicated":false,"ttl":2678400,"partition":"toDate"}
+ZBX_HISTORYPROVIDER_<N>_USERNAME=
+ZBX_HISTORYPROVIDER_<N>_USERNAME_FILE=
+ZBX_HISTORYPROVIDER_<N>_PASSWORD=
+ZBX_HISTORYPROVIDER_<N>_PASSWORD_FILE=
+ZBX_HISTORYPROVIDER_<N>_SSL_KEY_PASSWORD=
+ZBX_HISTORYPROVIDER_<N>_SSL_KEY_PASSWORD_FILE=
+ZBX_HISTORYPROVIDER_<N>_SSL_CAFILE=
+ZBX_HISTORYPROVIDER_<N>_SSL_CA=
+ZBX_HISTORYPROVIDER_<N>_SSL_CERTFILE=
+ZBX_HISTORYPROVIDER_<N>_SSL_CERT=
+ZBX_HISTORYPROVIDER_<N>_SSL_KEYFILE=
+ZBX_HISTORYPROVIDER_<N>_SSL_KEY=
+ZBX_TELEMETRYPROVIDER_0={"provider":"clickhouse","url":"http://clickhouse:8123","db":"zabbix","vault_path":"","source_ip":"","ssl_verify_peer":false,"ssl_verify_host":false}
+ZBX_TELEMETRYPROVIDER_0_SCHEMA={"create":true,"cluster":"","replicated":false,"ttl":2678400,"partition":"toDate"}
 ZBX_TELEMETRYPROVIDER_0_USERNAME=
 ZBX_TELEMETRYPROVIDER_0_USERNAME_FILE=
 ZBX_TELEMETRYPROVIDER_0_PASSWORD=
 ZBX_TELEMETRYPROVIDER_0_PASSWORD_FILE=
 ZBX_TELEMETRYPROVIDER_0_SSL_KEY_PASSWORD=
 ZBX_TELEMETRYPROVIDER_0_SSL_KEY_PASSWORD_FILE=
-ZBX_ENABLEGLOBALSCRIPTS=1 # Available since 7.0.0
-ZBX_ALLOWSOFTWAREUPDATECHECK=1 # Available since 7.0.0
-ZBX_MAXCONCURRENTCHECKSPERPOLLER=1000 # Available since 7.0.0
-ZBX_STARTAGENTPOLLERS=1 # Available since 7.0.0
-ZBX_STARTHTTPAGENTPOLLERS=1 # Available since 7.0.0
+ZBX_TELEMETRYPROVIDER_0_SSL_CAFILE=
+ZBX_TELEMETRYPROVIDER_0_SSL_CA=
+ZBX_TELEMETRYPROVIDER_0_SSL_CERTFILE=
+ZBX_TELEMETRYPROVIDER_0_SSL_CERT=
+ZBX_TELEMETRYPROVIDER_0_SSL_KEYFILE=
+ZBX_TELEMETRYPROVIDER_0_SSL_KEY=
+ZBX_ENABLEGLOBALSCRIPTS=1
+ZBX_ALLOWSOFTWAREUPDATECHECK=1
+ZBX_MAXCONCURRENTCHECKSPERPOLLER=1000
+ZBX_STARTAGENTPOLLERS=1
+ZBX_STARTHTTPAGENTPOLLERS=1
 ZBX_STARTPOLLERS=5
 ZBX_STARTIPMIPOLLERS=0
-ZBX_STARTCONNECTORS=0 # Available since 6.4.0
-ZBX_STARTPREPROCESSORS=16 # Available since 3.4.0
+ZBX_STARTCONNECTORS=0
+ZBX_STARTPREPROCESSORS=16
 ZBX_STARTPOLLERSUNREACHABLE=1
 ZBX_STARTTRAPPERS=5
 ZBX_STARTPINGERS=1
 ZBX_STARTDISCOVERERS=1
-ZBX_STARTHISTORYPOLLERS=5 # Available since 5.4.0
+ZBX_STARTHISTORYPOLLERS=5
 ZBX_STARTHTTPPOLLERS=1
-ZBX_STARTODBCPOLLERS=1 # Available since 6.0.0
+ZBX_STARTODBCPOLLERS=1
 ZBX_STARTTIMERS=1
 ZBX_STARTESCALATORS=1
-ZBX_STARTALERTERS=3 # Available since 3.4.0
+ZBX_STARTALERTERS=3
 ZBX_JAVAGATEWAY=zabbix-java-gateway
 ZBX_JAVAGATEWAYPORT=10052
 ZBX_STARTJAVAPOLLERS=5
-ZBX_STARTLLDPROCESSORS=2 # Available since 4.2.0
-ZBX_STATSALLOWEDIP= # Available since 4.0.5
+ZBX_STARTLLDPROCESSORS=2
+ZBX_STATSALLOWEDIP=
 ZBX_STARTVMWARECOLLECTORS=0
 ZBX_VMWAREFREQUENCY=60
 ZBX_VMWAREPERFFREQUENCY=60
@@ -260,17 +285,17 @@ ZBX_SOURCEIP=
 ZBX_SMSDEVICES=
 ZBX_HOUSEKEEPINGFREQUENCY=1
 ZBX_MAXHOUSEKEEPERDELETE=5000
-ZBX_PROBLEMHOUSEKEEPINGFREQUENCY=60 # Available since 6.0.0
+ZBX_PROBLEMHOUSEKEEPINGFREQUENCY=60
 ZBX_CACHESIZE=32M
 ZBX_CACHEUPDATEFREQUENCY=10
 ZBX_STARTDBSYNCERS=4
-ZBX_EXPORTFILESIZE=1G # Available since 4.0.0
-ZBX_EXPORTTYPE= # Available since 5.0.10 and 5.2.6
-ZBX_AUTOHANODENAME=fqdn # Allowed values: fqdn, hostname. Available since 6.0.0
-ZBX_HANODENAME= # Available since 6.0.0
-ZBX_AUTONODEADDRESS=fqdn # Allowed values: fqdn, hostname. Available since 6.0.0
-ZBX_NODEADDRESSPORT=10051 # Allowed to use with ZBX_AUTONODEADDRESS variable only. Available since 6.0.0
-ZBX_NODEADDRESS=localhost # Available since 6.0.0
+ZBX_EXPORTFILESIZE=1G
+ZBX_EXPORTTYPE=
+ZBX_AUTOHANODENAME=fqdn # Allowed values: fqdn, hostname.
+ZBX_HANODENAME=
+ZBX_AUTONODEADDRESS=fqdn # Allowed values: fqdn, hostname.
+ZBX_NODEADDRESSPORT=10051 # Allowed to use with ZBX_AUTONODEADDRESS variable only.
+ZBX_NODEADDRESS=localhost
 ZBX_HISTORYCACHESIZE=16M
 ZBX_HISTORYINDEXCACHESIZE=4M
 ZBX_TRENDCACHESIZE=4M
@@ -284,7 +309,7 @@ ZBX_LOGSLOWQUERIES=0
 ZBX_STARTPROXYPOLLERS=1
 ZBX_PROXYCONFIGFREQUENCY=10
 ZBX_PROXYDATAFREQUENCY=1
-ZBX_TLSLISTEN= # Available since 7.4.0
+ZBX_TLSLISTEN=
 ZBX_TLSCAFILE=
 ZBX_TLSCA=
 ZBX_TLSCRLFILE=
@@ -293,21 +318,21 @@ ZBX_TLSCERTFILE=
 ZBX_TLSCERT=
 ZBX_TLSKEYFILE=
 ZBX_TLSKEY=
-ZBX_TLSCIPHERALL= # Available since 4.4.7
-ZBX_TLSCIPHERALL13= # Available since 4.4.7
-ZBX_TLSCIPHERCERT= # Available since 4.4.7
-ZBX_TLSCIPHERCERT13= # Available since 4.4.7
-ZBX_TLSCIPHERPSK= # Available since 4.4.7
-ZBX_TLSCIPHERPSK13= # Available since 4.4.7
-ZBX_TLS_FRONTENDACCEPT=unencrypted # Available since 7.4.0
-ZBX_FRONTENDALLOWEDIP= # Available since 7.4.0
-ZBX_TLSFRONTENDCERTISSUER= # Available since 7.4.0
-ZBX_TLSFRONTENDCERTSUBJECT= # Available since 7.4.0
-ZBX_WEBDRIVERURL= # Available since 7.0.0
-ZBX_STARTBROWSERPOLLERS=1 # Available since 7.0.0
+ZBX_TLSCIPHERALL=
+ZBX_TLSCIPHERALL13=
+ZBX_TLSCIPHERCERT=
+ZBX_TLSCIPHERCERT13=
+ZBX_TLSCIPHERPSK=
+ZBX_TLSCIPHERPSK13=
+ZBX_TLS_FRONTENDACCEPT=unencrypted
+ZBX_FRONTENDALLOWEDIP=
+ZBX_TLSFRONTENDCERTISSUER=
+ZBX_TLSFRONTENDCERTSUBJECT=
+ZBX_WEBDRIVERURL=
+ZBX_STARTBROWSERPOLLERS=1
 ZBX_ENABLEMOBILEDEVICES=1 # Available since 8.0.0
 ZBX_BRIDGEADAPTERURL= # Available since 8.0.0
-ZBX_STARTSNMPPOLLERS=1 # Available since 7.0.0
+ZBX_STARTSNMPPOLLERS=1
 ZBX_STARTTELEMETRYQUERYPOLLERS=1 # Available since 8.0.0
 
 ```
@@ -332,25 +357,37 @@ The volume is used by External checks (type of items). It is `ExternalScripts` p
 
 The volume allows load additional modules and extend Zabbix server using ``LoadModule`` feature.
 
-### ``/var/lib/zabbix/enc``
+### ``/run/zabbix/secrets/database``
+
+The volume provides file-backed database credentials and database TLS files.
+
+### ``/run/zabbix/secrets/providers``
+
+The volume provides file-backed history and telemetry provider secrets.
+
+### ``/run/zabbix/secrets/ssl/ca``
+
+The volume is used to provide certificate authority (CA) files for SSL server certificate verification. The files are copied to an internal writable directory where OpenSSL hash links are generated before Zabbix server starts. The volume should be mounted read-only.
+
+### ``/run/zabbix/secrets/ssl/certs``
+
+The volume is used as location of SSL client certificate files for client authentication. It is `SSLCertLocation` parameter in ``zabbix_server.conf``. Files referenced by ``ZBX_VAULTTLSCERTFILE`` are resolved here.
+
+### ``/run/zabbix/secrets/ssl/keys``
+
+The volume is used as location of SSL private key files for client authentication. It is `SSLKeyLocation` parameter in ``zabbix_server.conf``. Files referenced by ``ZBX_VAULTTLSKEYFILE`` are resolved here.
+
+### ``/run/zabbix/secrets/tls``
 
 The volume is used to store TLS related files. These file names are specified using ``ZBX_TLSCAFILE``, ``ZBX_TLSCRLFILE``, ``ZBX_TLSCERTFILE`` and ``ZBX_TLSKEYFILE`` variables. Additionally it is possible to use environment variables ``ZBX_TLSCA``, ``ZBX_TLSCRL``, ``ZBX_TLSCERT`` and ``ZBX_TLSKEY`` with plaintext values.
+
+### ``/run/zabbix/secrets/vault``
+
+The volume provides file-backed Vault credentials.
 
 ### ``/var/lib/zabbix/ssh_keys``
 
 The volume is used as location of public and private keys for SSH checks and actions. It is `SSHKeyLocation` parameter in ``zabbix_server.conf``.
-
-### ``/var/lib/zabbix/ssl/certs``
-
-The volume is used as location of SSL client certificate files for client authentication. It is `SSLCertLocation` parameter in ``zabbix_server.conf``.
-
-### ``/var/lib/zabbix/ssl/keys``
-
-The volume is used as location of SSL private key files for client authentication. It is `SSLKeyLocation` parameter in ``zabbix_server.conf``.
-
-### ``/var/lib/zabbix/ssl/ssl_ca``
-
-The volume is used to provide certificate authority (CA) files for SSL server certificate verification. The files are copied to an internal writable directory where OpenSSL hash links are generated before Zabbix server starts. The volume should be mounted read-only.
 
 ### ``/var/lib/zabbix/snmptraps``
 
@@ -364,26 +401,6 @@ The volume allows to add new MIB files. It does not support subdirectories, all 
 ### ``/var/lib/zabbix/export``
 
 Directory for real-time export of events, history and trends in newline-delimited JSON format. Could be enabled using ``ZBX_EXPORTFILESIZE`` environment variable.
-
-# The image variants
-
-The `zabbix-server-pgsql` images come in many flavors, each designed for a specific use case.
-
-## `zabbix-server-pgsql:alpine-<version>`
-
-This image is based on the popular [Alpine Linux project](http://alpinelinux.org), available in [the `alpine` official image](https://hub.docker.com/_/alpine). Alpine Linux is much smaller than most distribution base images (~5MB), and thus leads to much slimmer images in general.
-
-This variant is highly recommended when final image size being as small as possible is desired. The main caveat to note is that it does use [musl libc](http://www.musl-libc.org) instead of [glibc and friends](http://www.etalabs.net/compare_libcs.html), so certain software might run into issues depending on the depth of their libc requirements. However, most software doesn't have an issue with this, so this variant is usually a very safe choice. See [this Hacker News comment thread](https://news.ycombinator.com/item?id=10782897) for more discussion of the issues that might arise and some pro/con comparisons of using Alpine-based images.
-
-To minimize image size, it's uncommon for additional related tools (such as `git` or `bash`) to be included in Alpine-based images. Using this image as a base, add the things you need in your own Dockerfile (see the [`alpine` image description](https://hub.docker.com/_/alpine/) for examples of how to install packages if you are unfamiliar).
-
-## `zabbix-server-pgsql:ubuntu-<version>`
-
-This is the defacto image. If you are unsure about what your needs are, you probably want to use this one. It is designed to be used both as a throw away container (mount your source code and start the container to start your app), as well as the base to build other images off of.
-
-## `zabbix-server-pgsql:ol-<version>`
-
-Oracle Linux is an open-source operating system available under the GNU General Public License (GPLv2). Suitable for general purpose or Oracle workloads, it benefits from rigorous testing of more than 128,000 hours per day with real-world workloads and includes unique innovations such as Ksplice for zero-downtime kernel patching, DTrace for real-time diagnostics, the powerful Btrfs file system, and more.
 
 # User Feedback
 

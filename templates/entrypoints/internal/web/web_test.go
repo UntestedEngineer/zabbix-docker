@@ -8,43 +8,19 @@ import (
 	"testing"
 
 	"github.com/zabbix/zabbix-docker/templates/entrypoints/internal/bootstrap"
+	"github.com/zabbix/zabbix-docker/templates/entrypoints/internal/testutil"
 )
 
 func TestPreparePHPUsesFrontendSettings(t *testing.T) {
 	root := t.TempDir()
-	for _, dir := range []string{
-		filepath.Join(root, "enc_internal"),
-		filepath.Join(root, "ssl", "ssl_ca"),
-		filepath.Join(root, "ssl", "ssl_ca_internal"),
-	} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	staleCA := filepath.Join(root, "ssl", "ssl_ca_internal", "stale.pem")
-	if err := os.WriteFile(staleCA, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	phpConfig := filepath.Join(root, "php-fpm.conf")
-	if err := os.WriteFile(phpConfig, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteFile(t, phpConfig, "")
 	env := bootstrap.Environment{
 		"ZABBIX_USER_HOME_DIR": root,
 		"PHP_ZBX_CONFIG_FILE":  phpConfig,
 		"DAEMON_USER":          "zabbix",
 		"DAEMON_GROUP":         "zabbix",
-		"ZBX_DB_CA_FILE":       "ca.pem",
-		"ZBX_DB_CERT_FILE":     "cert.pem",
-		"ZBX_DB_KEY_FILE":      "key.pem",
 		"ZBX_DB_CIPHER_LIST":   "cipher",
-		"ZBX_VAULTCERTFILE":    "vault.crt",
-		"ZBX_VAULTKEYFILE":     "vault.key",
-		"ZBX_APM_CA_LOCATION":  "/custom/ca",
-		"ZBX_APM_CA":           "apm-ca",
-		"ZBX_SSO_SP_KEYFILE":   "sp.key",
-		"ZBX_SSO_SP_CERTFILE":  "sp.crt",
-		"ZBX_SSO_IDP_CERTFILE": "idp.crt",
 	}
 	if err := prepareFrontendAliases(env); err != nil {
 		t.Fatal(err)
@@ -58,9 +34,6 @@ func TestPreparePHPUsesFrontendSettings(t *testing.T) {
 	if value, found := env["ZBX_SERVER_HOST"]; found {
 		t.Fatalf("ZBX_SERVER_HOST got default %q; unset must keep the address from the database", value)
 	}
-	if _, err := os.Stat(staleCA); !os.IsNotExist(err) {
-		t.Fatalf("stale CA was not removed: %v", err)
-	}
 	want := map[string]string{
 		"ZBX_DB_VERIFY_HOST":         "true",
 		"ZBX_MAXEXECUTIONTIME":       "300",
@@ -72,54 +45,34 @@ func TestPreparePHPUsesFrontendSettings(t *testing.T) {
 		"ZBX_MODULES_CONFIG_ENABLED": "true",
 		"ZBX_MEDIA_TYPE_DENYLIST":    "[]",
 		"ZBX_DB_DOUBLE_IEEE754":      "true",
-		"ZBX_DBTLSCAFILE":            filepath.Join(bootstrap.SecretsDir, "ca.pem"),
-		"ZBX_DBTLSCERTFILE":          filepath.Join(bootstrap.SecretsDir, "cert.pem"),
-		"ZBX_DBTLSKEYFILE":           filepath.Join(bootstrap.SecretsDir, "key.pem"),
 		"ZBX_DBTLSCIPHER":            "cipher",
-		"ZBX_VAULTTLSCERTFILE":       filepath.Join(bootstrap.WebCertsDir, "vault.crt"),
-		"ZBX_VAULTTLSKEYFILE":        filepath.Join(bootstrap.WebCertsDir, "vault.key"),
-		"ZBX_APM_CA_LOCATION":        filepath.Join(root, "ssl", "ssl_ca_internal"),
-		"ZBX_APM_CAFILE":             filepath.Join(root, "ssl", "ssl_ca_internal", "ZBX_APM_CAFILE"),
-		"ZBX_SSO_SP_KEYFILE":         filepath.Join(bootstrap.WebCertsDir, "sp.key"),
-		"ZBX_SSO_SP_CERTFILE":        filepath.Join(bootstrap.WebCertsDir, "sp.crt"),
-		"ZBX_SSO_IDP_CERTFILE":       filepath.Join(bootstrap.WebCertsDir, "idp.crt"),
 	}
 	for name, value := range want {
 		if env[name] != value {
 			t.Fatalf("%s = %q, want %q", name, env[name], value)
 		}
 	}
-	if _, found := env["ZBX_APM_CA"]; found {
-		t.Fatal("plaintext ZBX_APM_CA was not removed")
-	}
-	apmCA, err := os.ReadFile(env["ZBX_APM_CAFILE"])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(apmCA) != "apm-ca" {
-		t.Fatalf("ZBX_APM_CAFILE content = %q, want %q", apmCA, "apm-ca")
-	}
 	if value, found := env["DB_SERVER_SOCKET"]; !found || value != "" {
 		t.Fatalf("DB_SERVER_SOCKET = %q, found = %t", value, found)
 	}
-	for _, optional := range []string{"ZBX_VAULT", "ZBX_SSO_SETTINGS", "ZBX_SERVER_TLS_CERT_ISSUER"} {
-		if _, found := env[optional]; found {
-			t.Fatalf("unset optional variable %s was exported", optional)
-		}
-	}
-	for _, obsolete := range []string{"ZBX_HISTORYSTORAGEURL", "ZBX_HISTORYSTORAGETYPES", "ZBX_ALLOW_HTTP_AUTH"} {
-		if _, found := env[obsolete]; found {
-			t.Fatalf("obsolete frontend setting %s was exported", obsolete)
-		}
-	}
-	for _, legacy := range []string{
-		"ZBX_DB_CA_FILE", "ZBX_DB_CERT_FILE", "ZBX_DB_KEY_FILE", "ZBX_DB_CIPHER_LIST",
-		"ZBX_VAULTCERTFILE", "ZBX_VAULTKEYFILE",
+	for _, name := range []string{
+		// Unset optional settings.
+		"ZBX_VAULT", "ZBX_SSO_SETTINGS", "ZBX_SERVER_TLS_CERT_ISSUER",
+		// Obsolete frontend settings.
+		"ZBX_HISTORYSTORAGEURL", "ZBX_HISTORYSTORAGETYPES", "ZBX_ALLOW_HTTP_AUTH",
+		// Legacy aliases.
+		"ZBX_DB_CIPHER_LIST",
 	} {
-		if _, found := env[legacy]; found {
-			t.Fatalf("legacy variable %s was exported", legacy)
+		if _, found := env[name]; found {
+			t.Fatalf("%s was exported", name)
 		}
 	}
+}
+
+func TestPreparePHPKeepsDisabledDBHostVerification(t *testing.T) {
+	root := t.TempDir()
+	phpConfig := filepath.Join(root, "php-fpm.conf")
+	testutil.WriteFile(t, phpConfig, "")
 	explicitEnv := bootstrap.Environment{
 		"ZABBIX_USER_HOME_DIR": root,
 		"PHP_ZBX_CONFIG_FILE":  phpConfig,
@@ -138,31 +91,19 @@ func TestPreparePHPUsesFrontendSettings(t *testing.T) {
 	}
 }
 
-func TestPrepareFrontendAliasesPriority(t *testing.T) {
+func TestPrepareFrontendAliasesCipherPriority(t *testing.T) {
 	env := bootstrap.Environment{
-		"ZBX_VAULTCERTFILE":    "../legacy/vault.crt",
-		"ZBX_VAULTTLSCERTFILE": "/current/vault.crt",
-		"ZBX_VAULTKEYFILE":     "../legacy/vault.key",
-		"ZBX_VAULTTLSKEYFILE":  "/current/vault.key",
-		"ZBX_DB_CA_FILE":       "/legacy/ca.pem",
-		"ZBX_DBTLSCAFILE":      "/current/ca.pem",
+		"ZBX_DB_CIPHER_LIST": "legacy",
+		"ZBX_DBTLSCIPHER":    "current",
 	}
 	if err := prepareFrontendAliases(env); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{
-		"ZBX_VAULTTLSCERTFILE": "/current/vault.crt",
-		"ZBX_VAULTTLSKEYFILE":  "/current/vault.key",
-		"ZBX_DBTLSCAFILE":      "/current/ca.pem",
-	} {
-		if env[name] != want {
-			t.Errorf("%s = %q, want %q", name, env[name], want)
-		}
+	if env["ZBX_DBTLSCIPHER"] != "current" {
+		t.Fatalf("ZBX_DBTLSCIPHER=%q, want current", env["ZBX_DBTLSCIPHER"])
 	}
-	for _, name := range []string{"ZBX_VAULTCERTFILE", "ZBX_VAULTKEYFILE", "ZBX_DB_CA_FILE"} {
-		if _, found := env[name]; found {
-			t.Errorf("legacy variable %s was exported", name)
-		}
+	if _, found := env["ZBX_DB_CIPHER_LIST"]; found {
+		t.Fatal("ZBX_DB_CIPHER_LIST was not removed")
 	}
 }
 
@@ -179,20 +120,22 @@ func TestClearWebEnv(t *testing.T) {
 			wantCredentials: true,
 		},
 		{
-			name: "HashiCorp Vault",
+			name: "HashiCorp Vault for a non-database secret",
 			env: bootstrap.Environment{
 				"ZBX_VAULT": "HashiCorp", "VAULT_TOKEN": "token", "ZBX_VAULTURL": "https://vault",
 			},
+			wantCredentials: true,
 		},
 		{
-			name: "HashiCorp Vault without token",
+			name: "HashiCorp Vault database credentials",
 			env: bootstrap.Environment{
-				"ZBX_VAULT": "HashiCorp", "ZBX_VAULTURL": "https://vault",
+				"ZBX_VAULT": "HashiCorp", "ZBX_VAULTURL": "https://vault", "ZBX_VAULTDBPATH": "secret/database",
 			},
 		},
 		{
-			name: "CyberArk Vault",
-			env:  bootstrap.Environment{"ZBX_VAULT": "CyberArk"},
+			name:            "CyberArk Vault for a non-database secret",
+			env:             bootstrap.Environment{"ZBX_VAULT": "CyberArk"},
+			wantCredentials: true,
 		},
 		{
 			name: "cleanup disabled",
@@ -342,76 +285,87 @@ func TestPrepareWebDisablesHTTPSWhenTLSFileIsRemoved(t *testing.T) {
 		{"apache", "zabbix", "ssl.key", prepareApache},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			configDir := filepath.Join(root, "zabbix")
-			sitesDir := filepath.Join(root, "sites")
-			sslDir := filepath.Join(root, "ssl")
-			includesDir := filepath.Join(root, "includes")
-			for _, dir := range []string{configDir, sitesDir, sslDir, includesDir} {
-				if err := os.Mkdir(dir, 0o700); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			httpsSource := filepath.Join(configDir, tc.name+"_ssl.conf")
-			httpsLink := filepath.Join(sitesDir, tc.enabledVHost+"_ssl.conf")
-			for _, path := range []string{
-				filepath.Join(configDir, tc.name+".conf"), httpsSource,
-				filepath.Join(sslDir, "ssl.crt"), filepath.Join(sslDir, "ssl.key"), filepath.Join(sslDir, "dhparam.pem"),
-			} {
-				if err := os.WriteFile(path, nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			env := bootstrap.Environment{
-				"ZABBIX_CONF_DIR": configDir, "ZBX_MAXEXECUTIONTIME": "600",
-				"NGINX_CONF_FILE": filepath.Join(root, "nginx.conf"), "NGINX_INCLUDES_DIR": includesDir,
-				"NGINX_CONFD_DIR": sitesDir, "NGINX_SSL_CONFIG_DIR": sslDir,
-				"APACHE_SITES_DIR": sitesDir, "APACHE_SSL_CONFIG_DIR": sslDir, "APACHE_RUN_DIR": filepath.Join(root, "run"),
-			}
-
-			prepare := func() {
-				t.Helper()
-				if err := tc.prepare(env); err != nil {
-					t.Fatal(err)
-				}
-			}
-			prepare()
-			if got, err := os.Readlink(httpsLink); err != nil || got != httpsSource {
-				t.Fatalf("HTTPS link = %q, error = %v", got, err)
-			}
-
-			if err := os.Remove(filepath.Join(sslDir, tc.removedFile)); err != nil {
-				t.Fatal(err)
-			}
-			prepare()
-			if _, err := os.Lstat(httpsLink); !os.IsNotExist(err) {
-				t.Fatalf("HTTPS link was not removed: %v", err)
-			}
-			if _, err := os.Readlink(filepath.Join(sitesDir, tc.enabledVHost+".conf")); err != nil {
-				t.Fatalf("HTTP link is missing: %v", err)
-			}
-
-			const customTarget = "custom-https.conf"
-			if err := os.Symlink(customTarget, httpsLink); err != nil {
-				t.Fatal(err)
-			}
-			prepare()
-			if got, err := os.Readlink(httpsLink); err != nil || got != customTarget {
-				t.Fatalf("custom HTTPS link = %q, error = %v", got, err)
-			}
-
-			if err := os.Remove(httpsLink); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(httpsLink, []byte("custom vhost"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			prepare()
-			if got, err := os.ReadFile(httpsLink); err != nil || string(got) != "custom vhost" {
-				t.Fatalf("custom HTTPS file = %q, error = %v", got, err)
-			}
+			checkHTTPSLinkLifecycle(t, tc.name, tc.enabledVHost, tc.removedFile, tc.prepare)
 		})
+	}
+}
+
+// checkHTTPSLinkLifecycle checks that HTTPS is disabled without TLS files and custom vhosts are kept.
+func checkHTTPSLinkLifecycle(t *testing.T, name, enabledVHost, removedFile string, prepare func(bootstrap.Environment) error) {
+	t.Helper()
+	env, sitesDir, sslDir, httpsSource := webTLSFixture(t, name)
+	httpsLink := filepath.Join(sitesDir, enabledVHost+"_ssl.conf")
+	mustPrepare(t, prepare, env)
+	checkLink(t, httpsLink, httpsSource)
+
+	if err := os.Remove(filepath.Join(sslDir, removedFile)); err != nil {
+		t.Fatal(err)
+	}
+	mustPrepare(t, prepare, env)
+	if _, err := os.Lstat(httpsLink); !os.IsNotExist(err) {
+		t.Fatalf("HTTPS link was not removed: %v", err)
+	}
+	if _, err := os.Readlink(filepath.Join(sitesDir, enabledVHost+".conf")); err != nil {
+		t.Fatalf("HTTP link is missing: %v", err)
+	}
+
+	const customTarget = "custom-https.conf"
+	if err := os.Symlink(customTarget, httpsLink); err != nil {
+		t.Fatal(err)
+	}
+	mustPrepare(t, prepare, env)
+	checkLink(t, httpsLink, customTarget)
+
+	if err := os.Remove(httpsLink); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WriteFile(t, httpsLink, "custom vhost")
+	mustPrepare(t, prepare, env)
+	if got := testutil.ReadFile(t, httpsLink); got != "custom vhost" {
+		t.Fatalf("custom HTTPS file = %q", got)
+	}
+}
+
+// webTLSFixture creates web server configuration with HTTP and HTTPS virtual hosts.
+func webTLSFixture(t *testing.T, name string) (env bootstrap.Environment, sitesDir, sslDir, httpsSource string) {
+	t.Helper()
+	root := t.TempDir()
+	configDir := filepath.Join(root, "zabbix")
+	sitesDir = filepath.Join(root, "sites")
+	sslDir = filepath.Join(root, "ssl")
+	includesDir := filepath.Join(root, "includes")
+	for _, dir := range []string{sitesDir, includesDir} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	httpsSource = filepath.Join(configDir, name+"_ssl.conf")
+	for _, path := range []string{
+		filepath.Join(configDir, name+".conf"), httpsSource,
+		filepath.Join(sslDir, "ssl.crt"), filepath.Join(sslDir, "ssl.key"), filepath.Join(sslDir, "dhparam.pem"),
+	} {
+		testutil.WriteFile(t, path, "")
+	}
+	env = bootstrap.Environment{
+		"ZABBIX_CONF_DIR": configDir, "ZBX_MAXEXECUTIONTIME": "600",
+		"NGINX_CONF_FILE": filepath.Join(root, "nginx.conf"), "NGINX_INCLUDES_DIR": includesDir,
+		"NGINX_CONFD_DIR": sitesDir, "NGINX_SSL_CONFIG_DIR": sslDir,
+		"APACHE_SITES_DIR": sitesDir, "APACHE_SSL_CONFIG_DIR": sslDir, "APACHE_RUN_DIR": filepath.Join(root, "run"),
+	}
+	return env, sitesDir, sslDir, httpsSource
+}
+
+func mustPrepare(t *testing.T, prepare func(bootstrap.Environment) error, env bootstrap.Environment) {
+	t.Helper()
+	if err := prepare(env); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkLink(t *testing.T, link, want string) {
+	t.Helper()
+	if got, err := os.Readlink(link); err != nil || got != want {
+		t.Fatalf("%s link = %q, error = %v, want %q", link, got, err, want)
 	}
 }
 

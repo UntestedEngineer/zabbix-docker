@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -127,83 +126,6 @@ func validateDir(dir string) error {
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("%q is not a directory", dir)
-	}
-
-	return nil
-}
-
-// ResolveSecretEnv resolves the NAME / NAME_FILE pair following the Docker
-// secrets convention. The value is read from NAME_FILE when NAME is empty;
-// setting both is an error. The *_FILE variable is removed from the
-// environment.
-func ResolveSecretEnv(env Environment, name string) error {
-	return resolveSecretEnv(env, name, SecretsDir)
-}
-
-func resolveSecretEnv(env Environment, name, secretsDir string) error {
-	fileName := name + "_FILE"
-	value := env[name]
-	secretFile := env[fileName]
-	if value != "" && secretFile != "" {
-		return fmt.Errorf("both variables %s and %s are set (but are exclusive)", name, fileName)
-	}
-
-	if value != "" {
-		LogInfo("** Using %s variable from ENV", name)
-	} else if secretFile != "" {
-		resolved, err := ResolveFile(secretFile, secretsDir)
-		if err != nil {
-			return fmt.Errorf("%s: %w", fileName, err)
-		}
-		secretFile = resolved
-		data, err := os.ReadFile(secretFile)
-		if err != nil {
-			return fmt.Errorf("secret file %q is not found: %w", secretFile, err)
-		}
-		value = strings.TrimRight(string(data), "\r\n")
-		LogInfo("** Using %s variable from secret file", name)
-	}
-
-	env[name] = value
-	delete(env, fileName)
-	return nil
-}
-
-// ProcessTLSFiles moves inline TLS material from the listed variables into
-// files under <directory>_internal. Existing relative TLS file paths are
-// resolved against directory, while absolute paths are preserved unchanged.
-func ProcessTLSFiles(env Environment, directory string, variables ...string) error {
-	internalDir := directory + "_internal"
-
-	for _, variable := range variables {
-		fileVariable := variable + "FILE"
-		if env[variable] != "" && env[fileVariable] != "" {
-			return fmt.Errorf("both variables %s and %s are set (but are exclusive)", variable, fileVariable)
-		}
-	}
-
-	for _, variable := range variables {
-		fileVariable := variable + "FILE"
-
-		if value := env[variable]; value != "" {
-			path := filepath.Join(internalDir, fileVariable)
-
-			if err := os.WriteFile(path, []byte(value), 0o600); err != nil {
-				return fmt.Errorf("write %s: %w", path, err)
-			}
-
-			env[fileVariable] = path
-		}
-
-		delete(env, variable)
-
-		if path := env[fileVariable]; path != "" {
-			resolved, err := ResolveFile(path, directory)
-			if err != nil {
-				return fmt.Errorf("%s: %w", fileVariable, err)
-			}
-			env[fileVariable] = resolved
-		}
 	}
 
 	return nil

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.6
 ARG OS_BASE_IMAGE=ubuntu:resolute
 ARG MAJOR_VERSION=8.0
-ARG ZBX_VERSION=${MAJOR_VERSION}.0
+ARG ZBX_VERSION=${MAJOR_VERSION}.1
 ARG BUILD_BASE_IMAGE=zabbix/zabbix-build-common:ubuntu-${ZBX_VERSION}
 
 FROM ${BUILD_BASE_IMAGE} AS builder
@@ -38,6 +38,7 @@ ARG ZBX_VERSION
 ARG ZBX_SOURCES=https://git.zabbix.com/scm/zbx/zabbix.git
 ARG ZBX_PRODUCT_REF=${ZBX_VERSION}
 ARG ZBX_PRODUCT_REVISION=unknown
+ARG TARGETARCH
 
 ENV TERM=xterm \
     ZBX_VERSION=${ZBX_VERSION} \
@@ -74,8 +75,8 @@ COPY --from=entrypoint-builder /tmp/zabbix-${ZBX_VERSION}-output/web/conf ${ZABB
 COPY --from=entrypoint-builder /tmp/zabbix-${ZBX_VERSION}-output/web/sbom/ /usr/share/doc/zabbix/sbom/
 COPY conf/etc/ /etc/
 
-RUN --mount=type=cache,target=/var/cache/apt/,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt/,sharing=locked \
+RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt/,sharing=locked \
+    --mount=type=cache,id=apt-lib-${TARGETARCH},target=/var/lib/apt/,sharing=locked \
     set -eux && \
     INSTALL_PKGS="ca-certificates \
             curl \
@@ -115,14 +116,21 @@ RUN --mount=type=cache,target=/var/cache/apt/,sharing=locked \
         ${ZABBIX_CONF_DIR} \
         ${ZABBIX_CONF_DIR}/web \
         ${ZABBIX_CONF_DIR}/web/certs \
-        ${ZABBIX_CONF_DIR}/web/certs_internal \
         ${ZABBIX_USER_HOME_DIR} \
         ${ZABBIX_USER_HOME_DIR}/enc \
-        ${ZABBIX_USER_HOME_DIR}/enc_internal \
+        /run/zabbix/secrets/apm/ca \
+        /run/zabbix/secrets/database \
+        /run/zabbix/secrets/providers \
+        /run/zabbix/secrets/sso \
+        /run/zabbix/secrets/ssl/ca \
+        /run/zabbix/secrets/ssl/certs \
+        /run/zabbix/secrets/ssl/keys \
+        /run/zabbix/secrets/tls \
+        /run/zabbix/secrets/vault \
+        /run/zabbix/secrets_internal \
         ${ZABBIX_USER_HOME_DIR}/ssl/certs \
         ${ZABBIX_USER_HOME_DIR}/ssl/keys \
         ${ZABBIX_USER_HOME_DIR}/ssl/ssl_ca \
-        ${ZABBIX_USER_HOME_DIR}/ssl/ssl_ca_internal \
         /var/lib/php/session \
         /var/lib/locales/supported.d && \
     rm -rf \
@@ -135,11 +143,11 @@ RUN --mount=type=cache,target=/var/cache/apt/,sharing=locked \
     ln -sf /dev/stderr /var/log/nginx/error.log && \
     ln -sf "${ZABBIX_CONF_DIR}/web/zabbix.conf.php" "${ZABBIX_WWW_ROOT}/conf/zabbix.conf.php" && \
     ln -sf "${ZABBIX_CONF_DIR}/web/maintenance.inc.php" "${ZABBIX_WWW_ROOT}/conf/maintenance.inc.php" && \
-    awk "/display/ && /true/ {gsub(/^[ \t]+|[ \t]+$/, \"\", \$0); print \$0}" "${ZABBIX_WWW_ROOT}/include/locales.inc.php" | \
-        cut -d"'" -f 2 | sort -u | \
-        xargs -r -I '{}' bash -c 'echo "{}.UTF-8 UTF-8" >> /var/lib/locales/supported.d/local' && \
-    dpkg-reconfigure locales && \
+    awk -F"'" '/display/ && /true/ {print $2 ".UTF-8 UTF-8"}' "${ZABBIX_WWW_ROOT}/include/locales.inc.php" \
+        >> /var/lib/locales/supported.d/local && \
+    locale-gen && \
     FIX_PERM_LIST="\
+        /run/zabbix/secrets_internal/ \
         ${ZABBIX_CONF_DIR}/ \
         ${ZABBIX_WWW_ROOT}/modules/ \
         ${ZABBIX_USER_HOME_DIR}/ \
@@ -153,7 +161,7 @@ RUN --mount=type=cache,target=/var/cache/apt/,sharing=locked \
 HEALTHCHECK --interval=1m30s --timeout=3s --retries=3 --start-period=40s --start-interval=5s \
     CMD curl -f http://localhost:8080/ping || exit 1
 
-EXPOSE 8080/tcp 8443/tcp
+EXPOSE 8080/tcp 8081/tcp 8443/tcp
 
 WORKDIR ${ZABBIX_WWW_ROOT}
 

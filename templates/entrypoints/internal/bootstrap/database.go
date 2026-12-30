@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strconv"
-	"strings"
 )
 
 const (
@@ -25,41 +24,36 @@ type DBTLSConfig struct {
 // ResolveServiceDBTLS resolves database TLS file names for Zabbix server and
 // proxy images.
 func ResolveServiceDBTLS(env Environment) (DBTLSConfig, error) {
-	return resolveDBTLS(env, env["ZBX_DBTLSCONNECT"])
+	mode := env["ZBX_DBTLSCONNECT"]
+	return dbTLSConfig(env, mode), nil
 }
 
 // ResolveFrontendDBTLS resolves database TLS file names for frontend images.
 func ResolveFrontendDBTLS(env Environment) (DBTLSConfig, error) {
-	if !strings.EqualFold(env["ZBX_DB_ENCRYPTION"], "true") {
+	encrypted := envEnabled(env["ZBX_DB_ENCRYPTION"])
+	if !encrypted {
 		return DBTLSConfig{}, nil
 	}
 
+	// Supplying a CA upgrades encryption-only mode to certificate verification.
 	mode := "required"
 	if env[envDBTLSCAFile] != "" {
 		mode = "verify_ca"
-		if strings.EqualFold(env["ZBX_DB_VERIFY_HOST"], "true") {
+		if envEnabled(env["ZBX_DB_VERIFY_HOST"]) {
 			mode = "verify_full"
 		}
 	}
 
-	return resolveDBTLS(env, mode)
+	return dbTLSConfig(env, mode), nil
 }
 
-func resolveDBTLS(env Environment, mode string) (DBTLSConfig, error) {
-	if mode != "" {
-		for _, name := range []string{envDBTLSCAFile, envDBTLSCertFile, envDBTLSKeyFile} {
-			if err := ResolveFileEnv(env, name, SecretsDir); err != nil {
-				return DBTLSConfig{}, err
-			}
-		}
-	}
-
+func dbTLSConfig(env Environment, mode string) DBTLSConfig {
 	return DBTLSConfig{
 		ConnectMode: mode,
 		CAFile:      env[envDBTLSCAFile],
 		CertFile:    env[envDBTLSCertFile],
 		KeyFile:     env[envDBTLSKeyFile],
-	}, nil
+	}
 }
 
 // ResolveDBPort returns DB_SERVER_PORT or defaultPort and validates that the
